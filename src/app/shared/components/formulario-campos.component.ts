@@ -34,12 +34,13 @@ export interface Campo {
         @if (c.ayuda) { <small [id]="prefijo()+c.clave+'-ayuda'">{{ c.ayuda | traducir }}</small> }
       </div>
     } }
-    <div class="acciones-formulario ancho">@if(mostrarCancelar()){<button type="button" class="boton" [disabled]="ocupado()" (click)="cancelar.emit()">{{ 'Cancelar' | traducir }}</button>}<button class="boton primario" type="submit" [disabled]="ocupado() || form.invalid">{{ (ocupado() ? 'Guardando…' : etiquetaGuardar()) | traducir }}</button></div>
+    <div class="acciones-formulario ancho">@if(mostrarCancelar()){<button type="button" class="boton" [disabled]="ocupado()" (click)="cancelar.emit()">{{ 'Cancelar' | traducir }}</button>}<button class="boton" [class.primario]="!peligro()" [class.peligro]="peligro()" type="submit" [disabled]="ocupado() || form.invalid">{{ (ocupado() ? 'Guardando…' : etiquetaGuardar()) | traducir }}</button></div>
   </form>`,
 })
 export class FormularioCamposComponent implements OnChanges {
   readonly campos = input.required<Campo[]>(); readonly valores = input<DatosFormulario>({}); readonly ocupado = input(false);
   readonly mostrarCancelar = input(true);
+  readonly peligro = input(false);
   readonly visibles = new Set<string>();
   private static secuencia = 0;
   readonly etiquetaGuardar = input('Guardar'); readonly prefijo = input('form-'+(++FormularioCamposComponent.secuencia)+'-');

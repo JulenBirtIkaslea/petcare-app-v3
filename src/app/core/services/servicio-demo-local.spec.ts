@@ -42,14 +42,49 @@ describe('Demostración local persistente', () => {
     expect((await demo.get<MascotaApi>('mascotas/1')).numero_propietarios).toBe(1);
     expect((await demo.get<Tratamiento[]>('mascotas/1/tratamientos')).length).toBeGreaterThan(0);
   });
-  it('la eliminación por el último propietario purga datos vinculados', async () => {
+  it('permite recuperar la mascota durante 30 días y purga los datos al caducar', async () => {
+    vi.useFakeTimers();
     await entrar(demo);
     await expect(demo.enviar('DELETE','mascotas/1',{contrasena_actual:'incorrecta'})).rejects.toMatchObject({status:422});
     await demo.enviar('DELETE','mascotas/1',{contrasena_actual:'Birtlh123.'});
+    await expect(demo.get('mascotas/1')).rejects.toMatchObject({status:404});
+    expect(await demo.get('papelera')).toEqual([expect.objectContaining({id:1,restaurable:true})]);
+    await demo.enviar('POST','inicio-sesion',{correo:'cuidador',contrasena:'Birtlh123.'});
+    expect(await demo.get('papelera')).toEqual([]);
+    await expect(demo.enviar('POST','mascotas/1/restaurar')).rejects.toMatchObject({status:404});
+    await entrar(demo);
+    await demo.enviar('POST','mascotas/1/restaurar');
+    expect(await demo.get('mascotas/1/tratamientos')).toEqual(expect.arrayContaining([expect.objectContaining({mascota_id:1})]));
+    await demo.enviar('DELETE','mascotas/1',{contrasena_actual:'Birtlh123.'});
+    vi.setSystemTime(Date.now()+30*86400000);
+    await entrar(demo);
     const datos = JSON.parse(localStorage.getItem('petcare.demo.v1')!);
     for(const tabla of ['historial','tratamientos','agenda','colaboradores','codigos','auditoria']) expect(datos[tabla].some((r: {mascota_id:number}) => r.mascota_id===1)).toBe(false);
     expect(datos.mascotas.some((r: {id:number}) => r.id===1)).toBe(false);
     await expect(demo.enviar('POST','mascotas/1/restaurar')).rejects.toMatchObject({status:404});
+  });
+  it.each(['finalizado','cancelado'])('inactiva las dosis pendientes tras pasar a %s y conserva lo registrado', async estado => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-18T12:00:00Z'));
+    await entrar(demo);
+    const ruta = 'mascotas/1/tratamientos';
+    const t = await demo.enviar<Tratamiento>('POST',ruta,{
+      nombre:'Pauta de prueba',tipo:'cuidado',indicaciones:'Ejemplo',fecha_inicio:'2026-11-15',fecha_fin:'2026-11-22',tipo_frecuencia:'diaria',horarios:['09:00'],
+    });
+    const base = `${ruta}/${t.id}`;
+    const intervalo = 'desde=2026-11-15&hasta=2026-11-22';
+    const [primera, segunda] = await demo.get<Dosis[]>(`${base}/dosis?${intervalo}`);
+    const peticion = (d: Dosis) => ({estado:'omitida',motivo_omision:'Ejemplo',version_tratamiento_id:d.version_tratamiento_id,fecha_hora_programada:d.fecha_hora_programada});
+    expect(segunda.estado).toBe('atrasada');
+    await demo.enviar('POST',`${base}/dosis`,peticion(primera));
+    await demo.enviar('POST',`${base}/cerrar`,{estado,motivo:'Fin de la pauta'});
+    const dosis = await demo.get<Dosis[]>(`${base}/dosis?${intervalo}`);
+    expect(dosis).toContainEqual(expect.objectContaining({dosis_clave:primera.dosis_clave,estado:'omitida'}));
+    expect(dosis).toContainEqual(expect.objectContaining({dosis_clave:segunda.dosis_clave,estado:'sin_registrar_al_cierre'}));
+    expect(dosis.every(d=>d.fecha_hora_programada < new Date().toISOString())).toBe(true);
+    const agenda = await demo.get<{eventos:Evento[]}>(`calendario?${intervalo}&tipo=dosis&mascota_id=1&incluir_atrasados=1`);
+    expect(agenda.eventos.filter(e=>e.id===t.id).every(e=>!e.puede_resolver && e.estado!=='atrasada')).toBe(true);
+    await expect(demo.enviar('POST',`${base}/dosis`,peticion(segunda))).rejects.toMatchObject({status:422});
   });
   it('crea, filtra y resuelve una tarea sin permitir doble resolución', async () => {
     await entrar(demo);

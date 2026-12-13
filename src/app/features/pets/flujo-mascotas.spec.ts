@@ -26,9 +26,9 @@ describe('Flujo de mascotas con sesión',()=>{
     api.mascotas[0]=mascotaPrueba({permiso:'ayudante'});const n=await RouterTestingHarness.create('/mascotas/1');await n.fixture.whenStable();n.detectChanges();
     expect(n.routeNativeElement?.textContent).not.toContain('Editar ficha');expect(n.routeNativeElement?.textContent).not.toContain('Eliminar mascota');
   });
-  it('avisa de la eliminación definitiva y envía la contraseña',async()=>{
+  it('explica el plazo de papelera y envía la contraseña',async()=>{
     const n=await RouterTestingHarness.create('/mascotas/1');await n.fixture.whenStable();const p=n.fixture.debugElement.query(By.directive(DetalleMascotaComponent)).componentInstance as DetalleMascotaComponent;
-    p.confirmarBorrado.set(true);n.detectChanges();expect(n.routeNativeElement?.textContent).toContain('Eres el último propietario');
+    p.confirmarBorrado.set(true);n.detectChanges();expect(n.routeNativeElement?.textContent).toContain('durante 30 días');
     p.eliminar({contrasena_actual:'Segura12345'});await n.fixture.whenStable();
     expect(api.enviar).toHaveBeenCalledWith('DELETE','mascotas/1',{contrasena_actual:'Segura12345'});
   });

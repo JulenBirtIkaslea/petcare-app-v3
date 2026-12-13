@@ -9,6 +9,7 @@ import { SelectorMascotaComponent } from '../../shared/components/selector-masco
 import { ContactoEmergencia, MascotaApi, RegistroSanitario, Tratamiento, fechaLocal } from '../../shared/models/api';
 import { FechaLocalizadaPipe } from '../../shared/pipes/fecha-localizada.pipe';
 import { TraducirPipe } from '../../shared/pipes/traducir.pipe';
+import { AnimalRefugio } from '../../shared/models/refugio';
 
 type Datos<T> = T[] | 'error' | null;
 const prioridad: Record<string, number> = { grave: 3, moderada: 2, leve: 1 };
@@ -34,6 +35,9 @@ const prioridad: Record<string, number> = { grave: 3, moderada: 2, leve: 1 };
 export class EmergenciaComponent extends PaginaApi implements OnInit {
   private readonly ruta = inject(ActivatedRoute);
   private readonly destruccion = inject(DestroyRef);
+  readonly refugio = Boolean(this.ruta.snapshot.data['refugio']);
+  private readonly animalRefugio = signal<MascotaApi | null>(null);
+  readonly mascota = computed(() => this.refugio ? this.animalRefugio() : this.app.mascota());
   readonly mascotaConsultada = signal(0);
   readonly historial = signal<Datos<RegistroSanitario>>(null);
   readonly tratamientos = signal<Datos<Tratamiento>>(null);
@@ -62,6 +66,10 @@ export class EmergenciaComponent extends PaginaApi implements OnInit {
     combineLatest([this.ruta.paramMap,this.ruta.queryParamMap]).pipe(takeUntilDestroyed(this.destruccion)).subscribe(([ruta,parametros]) => {
       this.presentacion.set(ruta.has('id'));
       const id = ruta.get('id') ?? parametros.get('mascota');
+      if (this.refugio) {
+        this.cargar();
+        return;
+      }
       if (id !== null) {
         const mascota = this.app.mascotas().find(m => String(m.id) === id);
         this.app.mascotaSeleccionada.set(mascota?.id ?? 0);
@@ -75,15 +83,17 @@ export class EmergenciaComponent extends PaginaApi implements OnInit {
   }
 
   cargar() {
-    const mascota = this.app.mascota();
+    const id = this.refugio ? Number(this.ruta.snapshot.paramMap.get('id')) : this.app.mascota()?.id ?? 0;
     if (this.ocupado()) return;
-    this.mascotaConsultada.set(mascota?.id ?? 0);
+    this.mascotaConsultada.set(id);
+    this.animalRefugio.set(null);
     this.historial.set(null);
     this.tratamientos.set(null);
     this.contactos.set(null);
-    if (!mascota) return;
-    const base = `mascotas/${mascota.id}`;
+    if (!id) return;
+    const base = this.refugio ? `refugio/animales/${id}` : `mascotas/${id}`;
     void this.ejecutar(async () => {
+      if (this.refugio) this.animalRefugio.set((await this.api.get<AnimalRefugio>(base)).mascota);
       const hoy=fechaLocal();
       await Promise.all([
         this.leer(this.api.get<RegistroSanitario[]>(`${base}/historial`), datos => this.historial.set(datos)),
@@ -95,7 +105,8 @@ export class EmergenciaComponent extends PaginaApi implements OnInit {
         this.leer(this.api.get<ContactoEmergencia[]>(`${base}/contactos-emergencia`), datos => this.contactos.set(datos)),
       ]);
     }).then(() => {
-      if (!this.destruccion.destroyed && this.app.mascota()?.id !== mascota.id) this.cargar();
+      const actual = this.refugio ? Number(this.ruta.snapshot.paramMap.get('id')) : this.app.mascota()?.id ?? 0;
+      if (!this.destruccion.destroyed && actual !== id) this.cargar();
     });
   }
 

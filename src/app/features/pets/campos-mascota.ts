@@ -1,6 +1,7 @@
 import { Campo } from '../../shared/components/formulario-campos.component';
 import { DatosFormulario, Especie } from '../../shared/models/api';
 import { Raza } from '../../shared/models/catalogos';
+import { opcionesZonaHoraria } from '../../shared/models/zonas-horarias';
 export const opciones=(valores:string[])=>valores.map(valor=>({valor,etiqueta:valor}));
 const rango=(limite:number,desde=1)=>Array.from({length:Math.max(0,limite-desde+1)},(_,i)=>desde+i);
 const numericas=(ns:number[])=>ns.map(valor=>({valor,etiqueta:String(valor)}));
@@ -19,7 +20,7 @@ export function camposMascota(especies:Especie[],razas:Raza[]=[]):Campo[]{return
   {clave:'peso_actual_kg',etiqueta:'Peso actual (kg)',tipo:'number',min:0.001,paso:0.001,max:9999},
   {clave:'esterilizacion',etiqueta:'Esterilización',tipo:'select',requerido:true,opciones:opciones(['si','no','desconocido'])},
   {clave:'microchip',etiqueta:'Microchip',max:30},{clave:'color_caracteristicas',etiqueta:'Color y características',max:150},
-  {clave:'zona_horaria',etiqueta:'Zona horaria',requerido:true,ayuda:'Ejemplo: Europe/Madrid'},
+  {clave:'zona_horaria',etiqueta:'Zona horaria',tipo:'select',requerido:true,opcionesDinamicas:d=>opcionesZonaHoraria(d['zona_horaria']),ayuda:'Se usa para programar los cuidados de este animal.'},
   {clave:'observaciones',etiqueta:'Observaciones',tipo:'textarea',max:1000},
   {clave:'condiciones_cronicas',etiqueta:'Condiciones crónicas relevantes',tipo:'textarea',max:500},
   {clave:'clinica_habitual',etiqueta:'Clínica veterinaria habitual',max:150},

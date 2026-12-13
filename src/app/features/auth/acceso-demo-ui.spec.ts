@@ -51,6 +51,28 @@ describe('Formulario de acceso local', () => {
     expect(fixture.nativeElement.querySelector('input[name="recordar"]')).toBeNull();
   });
 
+  it('ofrece crear un refugio o unirse con un código solo al elegir Refugio', async () => {
+    const fixture = TestBed.createComponent(AccesoComponent);
+    fixture.componentInstance.cambiar('registro');
+    fixture.detectChanges(); await fixture.whenStable();
+    const host = fixture.nativeElement as HTMLElement;
+    async function elegir(campo: string, etiqueta: string) {
+      const select = host.querySelector<HTMLSelectElement>(`select[name="${campo}"]`)!;
+      select.value = [...select.options].find(o => o.textContent?.trim() === etiqueta)!.value;
+      select.dispatchEvent(new Event('change'));
+      fixture.detectChanges(); await fixture.whenStable();
+    }
+    await elegir('espacio','Personal');
+    expect(host.querySelector('select[name="modo_refugio"]')).toBeNull();
+    await elegir('espacio','Refugio');
+    await elegir('modo_refugio','Crear un refugio');
+    expect(host.querySelector('input[name="nombre_refugio"]')).not.toBeNull();
+    expect(host.querySelector('input[name="codigo_refugio"]')).toBeNull();
+    await elegir('modo_refugio','Unirme a un refugio');
+    expect(host.querySelector('input[name="nombre_refugio"]')).toBeNull();
+    expect(host.querySelector('input[name="codigo_refugio"]')).not.toBeNull();
+  });
+
   it('muestra el rechazo de credenciales y no abre sesión', async () => {
     app.api.enviar.mockRejectedValue(new HttpErrorResponse({ status: 422, error: { errors: { correo: ['Las credenciales no son correctas.'] } } }));
     const fixture = TestBed.createComponent(AccesoComponent);

@@ -1,23 +1,69 @@
 import { Auditoria, Codigo, Colaborador, Especie, MascotaApi, RegistroSanitario, Resolucion, Tratamiento, Usuario, fechaLocal } from '../../shared/models/api';
-import { AccesoRefugio, AnimalRefugio, estadosRefugio } from '../../shared/models/refugio';
+import { AccesoRefugio, AnimalRefugio, DocumentoSalida, InvitacionRefugio, estadosRefugio } from '../../shared/models/refugio';
 import { Medicamento, Raza } from '../../shared/models/catalogos';
 
 export interface CuentaLocal { usuario: Usuario; sal: string; hash: string; }
 export interface AgendaLocal { id: number; mascota_id: number; tipo: 'citas' | 'tareas'; titulo: string; estado: string; fecha_hora_inicio?: string; fecha_hora_programada?: string; [campo: string]: unknown; }
 export interface CodigoLocal extends Codigo { mascota_id: number; codigo: string; }
 export interface ResolucionLocal extends Resolucion { tratamiento_id: number; version_tratamiento_id: number; fecha_hora_programada: string; }
+export const refugioDemoId = -1;
+export const cuidadorRefugioDemoId = -2;
+export interface CentroLocal { id: number; gestor_id: number; nombre: string; }
+export interface CuidadorLocal extends AccesoRefugio { usuario_id: number; centro_id?: number; }
 export interface DatosDemo {
   version: 1; siguienteId: number; cuentas: CuentaLocal[]; mascotas: MascotaApi[];
   historial: RegistroSanitario[]; tratamientos: Tratamiento[]; agenda: AgendaLocal[];
   resoluciones: ResolucionLocal[]; codigos: CodigoLocal[];
   colaboradores: (Colaborador & { mascota_id: number })[];
   auditoria: (Auditoria & { mascota_id: number })[];
-  refugio: { animales: AnimalRefugio[]; cuidadores: (AccesoRefugio & { usuario_id: number })[] };
+  refugio: {
+    centros?: CentroLocal[];
+    animales: (AnimalRefugio & { centro_id?: number })[];
+    cuidadores: CuidadorLocal[];
+    invitaciones?: InvitacionRefugio[];
+    documentos?: DocumentoSalida[];
+  };
   catalogos?: { especies: Especie[]; razas: Raza[]; medicamentos: Medicamento[] };
   ejemplos_ampliados?: boolean;
 }
 export function cuidadorDemo(): CuentaLocal {
-  return { usuario: { id: 2, nombre: 'Cuidador de prueba', correo: 'cuidador', zona_horaria: 'Europe/Madrid' }, sal: '', hash: '' };
+  return { usuario: { id: 2, nombre: 'Colaborador de prueba', correo: 'cuidador', zona_horaria: 'Europe/Madrid', espacio: 'personal' }, sal: '', hash: '' };
+}
+/** Conserva los registros existentes; los dos perfiles del centro reciben identidades propias. */
+export function separarRefugioDemo(d: DatosDemo): boolean {
+  if (d.refugio.centros) return false;
+  d.refugio.centros = [{ id: refugioDemoId, gestor_id: refugioDemoId, nombre: 'Refugio de prueba' }];
+  for (const [id, nombre, correo] of [
+    [refugioDemoId, 'Gestor del refugio de prueba', 'refugio'],
+    [cuidadorRefugioDemoId, 'Cuidador de prueba', 'cuidador-refugio'],
+  ] as const) {
+    const previo = d.cuentas.find(c => c.usuario.id === (id === refugioDemoId ? 1 : 2));
+    d.cuentas.push({ usuario: { id, nombre, correo, espacio: 'refugio', zona_horaria: previo?.usuario.zona_horaria ?? 'Europe/Madrid' }, sal: '', hash: '' });
+  }
+  const animales = new Set(d.refugio.animales.map(a => a.mascota.id));
+  for (const a of d.refugio.animales) { a.centro_id = refugioDemoId; a.mascota.propietario_id = refugioDemoId; }
+  for (const c of d.refugio.cuidadores) {
+    c.centro_id = refugioDemoId;
+    if (c.usuario_id === 2) c.usuario_id = cuidadorRefugioDemoId;
+  }
+  const identidadRefugio = (id: number) => id === 1 ? refugioDemoId : id === 2 ? cuidadorRefugioDemoId : id;
+  for (const h of d.historial.filter(h => animales.has(h.mascota_id))) h.creado_por_id = identidadRefugio(h.creado_por_id);
+  const tratamientos = d.tratamientos.filter(t => animales.has(t.mascota_id));
+  const idsTratamientos = new Set(tratamientos.map(t => t.id));
+  for (const t of tratamientos) t.creado_por_id = identidadRefugio(t.creado_por_id);
+  for (const r of d.resoluciones.filter(r => idsTratamientos.has(r.tratamiento_id))) {
+    r.registrado_por_id = identidadRefugio(r.registrado_por_id);
+    if (r.realizado_por_usuario_id != null) r.realizado_por_usuario_id = identidadRefugio(r.realizado_por_usuario_id);
+  }
+  for (const a of d.agenda.filter(a => animales.has(a.mascota_id))) {
+    for (const campo of ['responsable_id', 'realizado_por_ayudante_id', 'completado_por_id']) {
+      const id = a[campo];
+      if (typeof id === 'number') a[campo] = identidadRefugio(id);
+    }
+  }
+  // Los traspasos pendientes del modelo anterior ya no tienen un flujo de aceptación.
+  delete (d.refugio as { adopciones?: unknown }).adopciones;
+  return true;
 }
 export function prepararRefugio(d: Omit<DatosDemo, 'refugio'> & { refugio?: DatosDemo['refugio'] }): DatosDemo {
   if (d.refugio) return { ...d, refugio: d.refugio };
@@ -107,5 +153,7 @@ export function crearDatosDemo(): DatosDemo {
       { id: 8, mascota_id: 1, tipo: 'tareas', titulo: 'Revisión de su cama', estado: 'completada', fecha_hora_programada: hora(-4, '12:00') },
     ],
   };
-  return prepararRefugio(d);
+  const preparado = prepararRefugio(d);
+  separarRefugioDemo(preparado);
+  return preparado;
 }

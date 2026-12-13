@@ -1,5 +1,6 @@
-import { afterNextRender, Component, computed, ElementRef, inject, Injector, OnInit, signal, viewChild } from '@angular/core';
+import { afterNextRender, Component, computed, ElementRef, inject, Injector, OnInit, PendingTasks, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { ServicioIdioma } from '../../core/services/servicio-idioma';
 import { EstadoPaginaComponent } from '../../shared/components/estado-pagina.component';
 import { Campo, FormularioCamposComponent } from '../../shared/components/formulario-campos.component';
@@ -12,12 +13,12 @@ import { FechaLocalizadaPipe } from '../../shared/pipes/fecha-localizada.pipe';
 import { TraducirPipe } from '../../shared/pipes/traducir.pipe';
 import { camposDosis, camposTratamiento } from '../treatments/campos-tratamiento';
 import { camposHistorial } from '../veterinary-history/campos-historial';
-import { camposCatalogos } from '../pets/campos-mascota';
+import { camposCatalogos, camposMascota, normalizarMascota } from '../pets/campos-mascota';
 import { AltaCatalogo, AltaCatalogoComponent } from '../../shared/components/alta-catalogo.component';
 import { StockTratamientoComponent } from '../treatments/stock-tratamiento.component';
 
 type Pestana = 'dashboard' | 'animales' | 'agenda' | 'equipo';
-type Accion = 'alta' | 'movimiento' | 'estado' | 'consulta' | 'cita' | 'tratamiento' | 'dosis' | 'cerrar' | 'resolverCita';
+type Accion = 'alta' | 'ficha' | 'movimiento' | 'estado' | 'consulta' | 'cita' | 'tratamiento' | 'dosis' | 'cerrar' | 'resolverCita';
 const campoEstado: Campo = {
   clave: 'estado', etiqueta: 'Estado de cuidado', tipo: 'select', requerido: true,
   opciones: estadosRefugio.map(e => ({ valor: e.clave, etiqueta: e.etiqueta })),
@@ -26,12 +27,14 @@ const campoFecha: Campo = { clave: 'fecha', etiqueta: 'Fecha', tipo: 'date', req
 const campoMotivo: Campo = { clave: 'motivo', etiqueta: 'Motivo', requerido: true, max: 500 };
 
 @Component({
-  imports: [FormsModule, EstadoPaginaComponent, FormularioCamposComponent, GraficoComponent, TraducirPipe, FechaLocalizadaPipe, AltaCatalogoComponent, StockTratamientoComponent],
+  imports: [FormsModule, RouterLink, EstadoPaginaComponent, FormularioCamposComponent, GraficoComponent, TraducirPipe, FechaLocalizadaPipe, AltaCatalogoComponent, StockTratamientoComponent],
   templateUrl: './refugio.component.html',
 })
 export class RefugioComponent extends PaginaApi implements OnInit {
   private readonly idioma = inject(ServicioIdioma);
+  private readonly ruta = inject(ActivatedRoute);
   private readonly injector = inject(Injector);
+  private readonly tareasPendientes = inject(PendingTasks);
   private readonly encabezadoFormulario = viewChild<ElementRef<HTMLElement>>('encabezadoFormulario');
   private readonly formularioOperacion = viewChild<FormularioCamposComponent>('formularioOperacion');
   readonly hoy = fechaLocal();
@@ -52,6 +55,7 @@ export class RefugioComponent extends PaginaApi implements OnInit {
   readonly filtroEspecie = signal(0);
   readonly filtroEstado = signal('');
   readonly filtroPresencia = signal('activos');
+  readonly soloAdopciones = signal(false);
   readonly pagina = signal(1);
   readonly anterior = (p: number) => p - 1;
   readonly siguiente = (p: number) => p + 1;
@@ -62,7 +66,8 @@ export class RefugioComponent extends PaginaApi implements OnInit {
     (!this.filtroNombre().trim() || a.mascota.nombre.toLowerCase().includes(this.filtroNombre().trim().toLowerCase())) &&
     (!this.filtroEspecie() || a.mascota.especie_id === this.filtroEspecie()) &&
     (!this.filtroEstado() || a.estado === this.filtroEstado()) &&
-    (this.filtroPresencia() === 'todos' || presenteEn(a) === (this.filtroPresencia() === 'activos')),
+    (this.filtroPresencia() === 'todos' || presenteEn(a) === (this.filtroPresencia() === 'activos')) &&
+    (this.filtroPresencia() !== 'archivo' || !this.soloAdopciones() || a.movimientos.at(-1)?.adopcion),
   ).sort((a, b) => a.mascota.nombre.localeCompare(b.mascota.nombre)));
   readonly totalPaginas = computed(() => Math.max(1, Math.ceil(this.filtrados().length / 12)));
   readonly visibles = computed(() => this.filtrados().slice((this.pagina() - 1) * 12, this.pagina() * 12));
@@ -111,6 +116,8 @@ export class RefugioComponent extends PaginaApi implements OnInit {
   private metodoFormulario: 'POST' | 'PATCH' = 'POST';
 
   readonly cuidadores = signal<CuidadorRefugio[]>([]);
+  readonly invitacionEquipo = signal<{correo:string;codigo:string;caduca_en:string} | null>(null);
+  readonly camposUnirse: Campo[] = [{clave:'codigo_refugio',etiqueta:'Código de invitación',requerido:true,max:30}];
   readonly editandoCuidador = signal(false);
   readonly cuidadorId = signal(0);
   readonly revocando = signal<CuidadorRefugio | null>(null);
@@ -121,20 +128,50 @@ export class RefugioComponent extends PaginaApi implements OnInit {
   readonly buscarAsignacion = signal('');
   readonly asignables = computed(() => this.animales().filter(a => a.mascota.nombre.toLowerCase().includes(this.buscarAsignacion().trim().toLowerCase())));
 
-  ngOnInit() { this.recargar(); }
+  ngOnInit() {
+    const id = Number(this.ruta.snapshot.queryParamMap.get('animal'));
+    this.tareasPendientes.run(() => this.ejecutar(async () => {
+      const vista = await this.api.get<VistaRefugio>('refugio');
+      const a = vista.animales.find(a => a.mascota.id === id);
+      if (a) {
+        this.pestana.set('animales');
+        this.animalId.set(a.mascota.id);
+        this.filtroPresencia.set(presenteEn(a) ? 'activos' : 'archivo');
+      }
+      this.vista.set(vista);
+      if (a) await this.cargarAnimal(a.mascota.id);
+    }));
+  }
   recargar() { void this.ejecutar(() => this.cargarVista()); }
+  unirse(datos: DatosFormulario) {
+    void this.ejecutar(async () => {
+      await this.api.enviar('POST','refugio/unirse',datos);
+      await this.cargarVista();
+    }, 'Ya formas parte del refugio.');
+  }
   private async cargarVista() {
     this.vista.set(await this.api.get<VistaRefugio>('refugio'));
     this.pagina.update(p => Math.min(p, this.totalPaginas()));
   }
   puede(p: PermisoRefugio) { return this.vista()?.permisos.includes(p) ?? false; }
   estadoEtiqueta(estado: EstadoRefugio) { return this.estados.find(e => e.clave === estado)?.etiqueta ?? estado; }
+  pestanaActiva(p: Pestana | 'salidas') {
+    return p === 'salidas' ? this.pestana() === 'animales' && this.filtroPresencia() === 'archivo'
+      : this.pestana() === p && (p !== 'animales' || this.filtroPresencia() !== 'archivo');
+  }
   cambiarPestana(p: Pestana) {
     if (this.ocupado()) return;
+    if (p === 'animales') { this.verEstancia('activos'); return; }
     this.cancelarOperacion(); this.error.set(''); this.aviso.set('');
     this.pestana.set(p);
     if (p === 'agenda') this.cargarAgenda();
     if (p === 'equipo') { this.editandoCuidador.set(false); this.revocando.set(null); void this.ejecutar(() => this.cargarEquipo()); }
+  }
+  verEstancia(filtro: 'activos' | 'archivo' | 'todos') {
+    this.cerrarAnimal();
+    this.pestana.set('animales');
+    this.filtroPresencia.set(filtro);
+    this.pagina.set(1);
   }
 
   abrirAnimal(id: number, evento?: Evento) {
@@ -189,6 +226,10 @@ export class RefugioComponent extends PaginaApi implements OnInit {
   nuevaEntrada() {
     this.preparar('alta', 'Registrar entrada', 'refugio/animales', this.camposEntrada(), { fecha: this.hoy, estado: 'ingreso' });
   }
+  editarFicha(animal:AnimalRefugio) {
+    this.preparar('ficha', 'Editar ficha', `refugio/animales/${animal.mascota.id}`, this.camposFicha(), formularioDe(animal.mascota), 'PATCH');
+  }
+  private camposFicha() { return camposMascota(this.app.especies(),this.app.razas()); }
   private camposEntrada():Campo[]{
     return [
       { clave: 'nombre', etiqueta: 'Nombre', requerido: true, max: 30 },
@@ -204,7 +245,7 @@ export class RefugioComponent extends PaginaApi implements OnInit {
   seleccionarCatalogo(id:number){
     const tipo=this.altaCatalogo()?.tipo;
     this.formularioOperacion()?.cambiarCampo(tipo==='especies'?'especie_id':tipo==='razas'?'raza_id':'medicamento_id',id);
-    this.campos=this.accion()==='alta'?this.camposEntrada():camposTratamiento(this.metodoFormulario==='PATCH',this.app.medicamentos());
+    this.campos=this.accion()==='alta'?this.camposEntrada():this.accion()==='ficha'?this.camposFicha():camposTratamiento(this.metodoFormulario==='PATCH',this.app.medicamentos());
     this.altaCatalogo.set(null);
   }
   cancelarOperacion(){this.accion.set(null);this.altaCatalogo.set(null);}
@@ -212,7 +253,7 @@ export class RefugioComponent extends PaginaApi implements OnInit {
     const activo = presenteEn(animal);
     this.preparar('movimiento', activo ? 'Registrar salida' : 'Registrar reingreso', `refugio/animales/${animal.mascota.id}/movimientos`, [
       campoFecha, { clave: 'procedencia_destino', etiqueta: activo ? 'Destino' : 'Procedencia', requerido: true, max: 200 },
-      campoMotivo, ...(activo ? [] : [campoEstado]),
+      campoMotivo, ...(activo ? [{clave:'adopcion',etiqueta:'Salida por adopción',tipo:'checkbox'} as Campo] : [campoEstado]),
     ], { fecha: this.hoy, tipo: activo ? 'salida' : 'entrada', estado: 'ingreso' });
   }
   cambiarEstado(animal: AnimalRefugio) {
@@ -257,13 +298,14 @@ export class RefugioComponent extends PaginaApi implements OnInit {
   guardar(datos: DatosFormulario) {
     const accion = this.accion(); if (!accion) return;
     void this.ejecutar(async () => {
-      const d = { ...datos };
+      const d = accion === 'ficha' ? normalizarMascota(datos) : { ...datos };
       if (accion === 'tratamiento' && d['tipo_frecuencia'] === 'unica') d['fecha_fin'] = d['fecha_inicio'];
       if (accion === 'cita') d['fecha_hora_inicio'] = instanteUtc(d['fecha_hora_inicio']);
       if (accion === 'dosis') d['fecha_hora_real'] = d['estado'] === 'administrada' ? instanteUtc(d['fecha_hora_real']) : null;
       const resultado = await this.api.enviar<AnimalRefugio>(this.metodoFormulario, this.rutaFormulario, d);
       this.accion.set(null);
-      if (accion === 'alta') this.animalId.set(resultado.mascota.id);
+      if (accion === 'alta') { this.animalId.set(resultado.mascota.id); this.filtroPresencia.set('activos'); }
+      if (accion === 'movimiento') this.filtroPresencia.set(d['tipo'] === 'salida' ? 'archivo' : 'activos');
       await this.cargarVista();
       const id = this.animalId();
       if (this.pestana() === 'agenda') await this.leerAgenda();
@@ -277,19 +319,25 @@ export class RefugioComponent extends PaginaApi implements OnInit {
   private async cargarEquipo() { this.cuidadores.set(await this.api.get<CuidadorRefugio[]>('refugio/cuidadores')); }
   editarCuidador(c?: CuidadorRefugio) {
     this.revocando.set(null); this.cuidadorId.set(c?.usuario_id ?? 0); this.correo.set(c?.correo ?? '');
-    this.alcanceCompleto.set(c?.todos ?? false); this.asignaciones.set(c?.animal_ids ?? []);
+    this.invitacionEquipo.set(null);
+    this.alcanceCompleto.set(c?.todos ?? !this.animales().length); this.asignaciones.set(c?.animal_ids ?? []);
     this.capacidades.set(c?.permisos ?? []); this.buscarAsignacion.set(''); this.editandoCuidador.set(true);
   }
   marcarAnimal(id: number) { this.asignaciones.update(ids => ids.includes(id) ? ids.filter(n => n !== id) : [...ids, id]); }
   marcarCapacidad(p: PermisoRefugio) { this.capacidades.update(ps => ps.includes(p) ? ps.filter(n => n !== p) : [...ps, p]); }
   guardarCuidador() {
     const id = this.cuidadorId();
+    const datos = { correo: this.correo().trim(), todos: this.alcanceCompleto(), animal_ids: this.asignaciones(), permisos: this.capacidades() };
     void this.ejecutar(async () => {
-      await this.api.enviar(id ? 'PATCH' : 'POST', id ? `refugio/cuidadores/${id}` : 'refugio/cuidadores', {
-        correo: this.correo(), todos: this.alcanceCompleto(), animal_ids: this.asignaciones(), permisos: this.capacidades(),
-      });
-      this.editandoCuidador.set(false); await this.cargarEquipo();
-    }, 'Permisos actualizados.');
+      if (id) {
+        await this.api.enviar('PATCH', `refugio/cuidadores/${id}`, datos);
+        await this.cargarEquipo();
+      } else {
+        const codigo = await this.api.enviar<{codigo:string;caduca_en:string}>('POST', 'refugio/invitaciones', datos);
+        this.invitacionEquipo.set({ ...codigo, correo: datos.correo });
+      }
+      this.editandoCuidador.set(false);
+    }, id ? 'Permisos actualizados.' : '');
   }
   revocarCuidador(c: CuidadorRefugio) {
     void this.ejecutar(async () => { await this.api.enviar('DELETE', `refugio/cuidadores/${c.usuario_id}`); this.revocando.set(null); await this.cargarEquipo(); }, 'Acceso retirado.');

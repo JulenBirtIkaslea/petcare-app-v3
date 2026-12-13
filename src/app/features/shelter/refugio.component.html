@@ -1,21 +1,28 @@
 <div class="titulo-pagina">
   <div>
-    <h1>{{ 'Modo refugio' | traducir }}</h1>
+    <h1>{{ vista()?.nombre || ('Modo refugio' | traducir) }}</h1>
     <p>{{ 'Seguimiento individual de animales en refugios y santuarios.' | traducir }}</p>
   </div>
 </div>
 <app-estado [ocupado]="ocupado()" [error]="error()" [aviso]="aviso()" />
 
 @if (vista(); as datos) {
-  @if (!datos.gestor && !animales().length && !puede('movimientos')) {
+  @if (!datos.nombre) {
+    <section class="panel formulario">
+      <h2>{{ 'Unirme a un refugio' | traducir }}</h2>
+      <p>{{ 'Pide a la cuenta gestora un código de invitación para tu correo.' | traducir }}</p>
+      <app-formulario [campos]="camposUnirse" [ocupado]="ocupado()" [mostrarCancelar]="false" etiquetaGuardar="Unirme al refugio" (guardar)="unirse($event)" />
+    </section>
+  } @else if (!datos.gestor && !animales().length && !puede('movimientos')) {
     <section class="panel"><h2>{{ 'Sin animales asignados' | traducir }}</h2><p>{{ 'La cuenta gestora puede darte acceso a todo el centro o asignarte animales concretos.' | traducir }}</p></section>
   } @else {
     <nav class="pestanas refugio-pestanas" [attr.aria-label]="'Secciones del refugio' | traducir">
       @for (p of pestanas; track p.clave) {
         @if (p.clave !== 'equipo' || datos.gestor) {
-          <button type="button" class="boton" [disabled]="ocupado()" [class.primario]="pestana() === p.clave" [attr.aria-pressed]="pestana() === p.clave" (click)="cambiarPestana(p.clave)">{{ p.etiqueta | traducir }}</button>
+          <button type="button" class="boton" [disabled]="ocupado()" [class.primario]="pestanaActiva(p.clave)" [attr.aria-pressed]="pestanaActiva(p.clave)" (click)="cambiarPestana(p.clave)">{{ p.etiqueta | traducir }}</button>
         }
       }
+      <button type="button" class="boton" [disabled]="ocupado()" (click)="verEstancia('archivo')" [class.primario]="pestanaActiva('salidas')" [attr.aria-pressed]="pestanaActiva('salidas')">{{ 'Salidas' | traducir }}</button>
     </nav>
 
     @if (accion()) {
@@ -62,18 +69,33 @@
               @if (a.mascota.observaciones) { <p class="texto-libre">{{ a.mascota.observaciones }}</p> }
             </div>
             <div class="pestanas">
+              <a class="boton acceso-emergencia" [routerLink]="['/refugio','animales',a.mascota.id,'emergencia']">{{ 'Emergencia veterinaria' | traducir }}</a>
+              @if (puede('ficha')) { <button type="button" class="boton" [disabled]="ocupado()" (click)="editarFicha(a)">{{ 'Editar ficha' | traducir }}</button> }
               @if (puede('movimientos')) {
                 <button type="button" class="boton" [disabled]="ocupado()" (click)="movimiento(a)">{{ (presente(a) ? 'Registrar salida' : 'Registrar reingreso') | traducir }}</button>
                 @if (presente(a)) { <button type="button" class="boton" [disabled]="ocupado()" (click)="cambiarEstado(a)">{{ 'Cambiar estado de cuidado' | traducir }}</button> }
               }
             </div>
           </div>
+          <dl class="ficha panel">
+            @if(a.mascota.raza){<div><dt>{{ 'Raza' | traducir }}</dt><dd>{{ a.mascota.raza }}</dd></div>}
+            <div><dt>{{ 'Esterilización' | traducir }}</dt><dd>{{ a.mascota.esterilizacion | traducir }}</dd></div>
+            <div><dt>{{ 'Microchip' | traducir }}</dt><dd>{{ a.mascota.microchip || ('Sin registrar' | traducir) }}</dd></div>
+            <div><dt>{{ 'Condiciones crónicas relevantes' | traducir }}</dt><dd>{{ a.mascota.condiciones_cronicas || ('Sin registrar' | traducir) }}</dd></div>
+            <div><dt>{{ 'Clínica veterinaria habitual' | traducir }}</dt><dd>{{ a.mascota.clinica_habitual || ('Sin registrar' | traducir) }}</dd></div>
+            <div><dt>{{ 'Teléfono de la clínica' | traducir }}</dt><dd>{{ a.mascota.telefono_clinica || ('Sin registrar' | traducir) }}</dd></div>
+          </dl>
           <div class="rejilla-panel">
             <section class="panel"><h2>{{ 'Movimientos' | traducir }}</h2>
               @for (m of a.movimientos.slice().reverse(); track m.id) {
                 <article class="registro-historial">
-                  <strong>{{ (m.tipo === 'entrada' ? 'Entrada' : 'Salida') | traducir }} · {{ m.fecha | fechaLocalizada:'mediumDate' }}</strong>
+                  <strong>{{ (m.tipo === 'entrada' ? 'Entrada' : m.adopcion ? 'Salida por adopción' : 'Salida') | traducir }} · {{ m.fecha | fechaLocalizada:'mediumDate' }}</strong>
                   <p>{{ m.procedencia_destino }} · {{ m.motivo }}</p><small>{{ m.autor }}</small>
+                  @if(m.tipo==='salida'){
+                    <div class="pestanas">
+                      <a class="boton pequeno" [routerLink]="['/refugio','animales',a.mascota.id,'salida',m.id]">{{ 'Documento de salida' | traducir }}</a>
+                    </div>
+                  }
                 </article>
               }
             </section>
@@ -152,6 +174,9 @@
             <label>{{ 'Estancia' | traducir }}<select [ngModel]="filtroPresencia()" (ngModelChange)="filtroPresencia.set($event); pagina.set(1)">
               <option value="activos">{{ 'En el refugio' | traducir }}</option><option value="archivo">{{ 'Fuera del refugio' | traducir }}</option><option value="todos">{{ 'Todos' | traducir }}</option>
             </select></label>
+            @if(filtroPresencia()==='archivo'){
+              <label class="opcion-check"><input type="checkbox" [ngModel]="soloAdopciones()" (ngModelChange)="soloAdopciones.set($event); pagina.set(1)">{{ 'Solo adopciones' | traducir }}</label>
+            }
           </div>
           <section class="panel refugio-lista">
             <p>{{ filtrados().length }} · {{ 'Animales' | traducir }}</p>
@@ -202,13 +227,20 @@
 
       @case ('equipo') {
         @if (datos.gestor) {
-          <div class="titulo-seccion"><h2>{{ 'Cuidadores' | traducir }}</h2><button type="button" class="boton primario" [disabled]="ocupado()" (click)="editarCuidador()">{{ 'Dar acceso a un cuidador' | traducir }}</button></div>
+          <div class="titulo-seccion"><h2>{{ 'Cuidadores' | traducir }}</h2><button type="button" class="boton primario" [disabled]="ocupado()" (click)="editarCuidador()">{{ 'Invitar a un cuidador' | traducir }}</button></div>
+          @if(invitacionEquipo(); as i){
+            <section class="panel bloque" role="status">
+              <h3>{{ 'Invitación para' | traducir }} {{ i.correo }}</h3>
+              <p>{{ 'Comparte el código con esta persona. Al registrarse debe elegir Refugio → Unirme a un refugio.' | traducir }}</p>
+              <p><code>{{ i.codigo }}</code> · {{ 'Caduca' | traducir }}: {{ i.caduca_en | fechaLocalizada:'medium' }}</p>
+            </section>
+          }
           @if (editandoCuidador()) {
             <section class="panel bloque">
-              <h3>{{ (cuidadorId() ? 'Editar permisos' : 'Dar acceso a un cuidador') | traducir }}</h3>
+              <h3>{{ (cuidadorId() ? 'Editar permisos' : 'Invitar a un cuidador') | traducir }}</h3>
               <form (ngSubmit)="guardarCuidador()">
                 <label>{{ 'Correo o usuario' | traducir }}<input type="text" name="correoCuidador" [ngModel]="correo()" (ngModelChange)="correo.set($event)" [readonly]="!!cuidadorId()" required></label>
-                <p>{{ 'La cuenta del cuidador debe existir en este navegador.' | traducir }}</p>
+                @if(!cuidadorId()){ <p>{{ 'El código será de un solo uso y solo funcionará con ese correo.' | traducir }}</p> }
                 <fieldset class="bloque"><legend>{{ 'Animales asignados' | traducir }}</legend>
                   <label class="opcion-check"><input type="checkbox" name="todos" [ngModel]="alcanceCompleto()" (ngModelChange)="alcanceCompleto.set($event)">{{ 'Todo el centro' | traducir }}</label>
                   @if (!alcanceCompleto()) {
@@ -227,7 +259,7 @@
                     <label class="opcion-check"><input type="checkbox" [checked]="capacidades().includes(p.clave)" (change)="marcarCapacidad(p.clave)">{{ p.etiqueta | traducir }}</label>
                   }</div>
                 </fieldset>
-                <div class="pestanas bloque"><button type="button" class="boton" [disabled]="ocupado()" (click)="editandoCuidador.set(false)">{{ 'Cancelar' | traducir }}</button><button class="boton primario" [disabled]="ocupado() || !correo().trim() || (!alcanceCompleto() && !asignaciones().length)">{{ 'Guardar' | traducir }}</button></div>
+                <div class="pestanas bloque"><button type="button" class="boton" [disabled]="ocupado()" (click)="editandoCuidador.set(false)">{{ 'Cancelar' | traducir }}</button><button class="boton primario" [disabled]="ocupado() || !correo().trim() || (!alcanceCompleto() && !asignaciones().length)">{{ (cuidadorId() ? 'Guardar' : 'Generar invitación') | traducir }}</button></div>
               </form>
             </section>
           }

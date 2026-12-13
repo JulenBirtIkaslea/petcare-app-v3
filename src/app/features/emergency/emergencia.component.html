@@ -5,9 +5,10 @@
     <h1>{{ 'Emergencia veterinaria' | traducir }}</h1>
     <p>{{ 'Información sanitaria de tu mascota para mostrar al personal veterinario.' | traducir }}</p>
   </div>
-  @if (app.mascota(); as actual) {
+  @if (mascota(); as actual) {
     <div class="pestanas">
-      @if (presentacion()) { <a class="boton" [routerLink]="['/mascotas', actual.id]">{{ 'Volver a la ficha' | traducir }}</a> }
+      @if (refugio) { <a class="boton" routerLink="/refugio" [queryParams]="{animal:actual.id}">{{ 'Volver a la ficha' | traducir }}</a> }
+      @else if (presentacion()) { <a class="boton" [routerLink]="['/mascotas', actual.id]">{{ 'Volver a la ficha' | traducir }}</a> }
       @else { <a class="boton" [routerLink]="['/mascotas',actual.id,'emergencia']">{{ 'Presentación clínica' | traducir }}</a> }
       <button class="boton primario" [disabled]="ocupado()" (click)="imprimir()">{{ 'Imprimir / Guardar PDF' | traducir }}</button>
     </div>
@@ -23,7 +24,7 @@
 }
 <app-estado [error]="error()" [ocupado]="ocupado()" />
 
-@if (app.mascota(); as mascota) {
+@if (mascota(); as mascota) {
   <section class="panel identificacion" aria-labelledby="identificacion-emergencia">
     @if (mascota.foto_url) { <img class="foto-clinica" [src]="mascota.foto_url" [alt]="mascota.nombre"> }
     <h2 id="identificacion-emergencia">{{ mascota.nombre }}</h2>
@@ -151,6 +152,8 @@
     </div>
   }
   }
+} @else if (refugio) {
+  <a class="boton" routerLink="/refugio">{{ 'Volver al refugio' | traducir }}</a>
 } @else if (app.mascotas().length) {
   <p class="panel">{{ 'No puedes consultar la ficha solicitada. Selecciona una de tus mascotas.' | traducir }}</p>
   @if (presentacion()) { <a class="boton" routerLink="/mascotas">{{ 'Volver a mis mascotas' | traducir }}</a> }
@@ -158,7 +161,7 @@
   <p class="panel">{{ 'No tienes mascotas disponibles para consultar.' | traducir }}</p>
 }
 </div>
-@if (app.mascota(); as m) {
+@if (mascota(); as m) {
   <article class="impresion-clinica">
     <h1>{{ 'Emergencia veterinaria' | traducir }} · {{ m.nombre }}</h1>
     @if (m.foto_url) { <img class="foto-clinica" [src]="m.foto_url" [alt]="m.nombre"> }

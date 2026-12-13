@@ -1,6 +1,6 @@
 import { MascotaApi, RegistroSanitario, Tratamiento, VersionTratamiento, fechaLocal } from '../../shared/models/api';
 import { MovimientoRefugio, estadosRefugio } from '../../shared/models/refugio';
-import { DatosDemo, catalogosDemo, mascotaVacia } from './demo-local-datos';
+import { DatosDemo, catalogosDemo, mascotaVacia, refugioDemoId } from './demo-local-datos';
 
 const dia = (desplazamiento: number) => {
   const fecha = new Date();
@@ -40,7 +40,7 @@ export function ampliarEjemplos(d: DatosDemo): boolean {
   }
   function historial(m:MascotaApi, clase:string, titulo:string, n:number, datos:Partial<RegistroSanitario>={}){
     const fecha=dia(n);
-    d.historial.push({id:id(),mascota_id:m.id,clase,titulo,fecha,autor:nombreGestor,creado_por_id:gestor!.id,puede_editar:true,...datos});
+    d.historial.push({id:id(),mascota_id:m.id,clase,titulo,fecha,autor:nombreGestor,creado_por_id:m.propietario_id,puede_editar:true,...datos});
   }
   function consulta(m:MascotaApi,n:number,titulo:string,diagnostico:string){
     historial(m,'consultas',titulo,n,{fecha_consulta:dia(n),motivo:titulo,diagnostico,clinica_veterinario:'Clínica veterinaria de ejemplo'});
@@ -53,15 +53,15 @@ export function ampliarEjemplos(d: DatosDemo): boolean {
     const pauta:VersionTratamiento={id:id(),numero_version:1,indicaciones:'Pauta ficticia para probar el seguimiento. No es una indicación veterinaria.',cantidad:med?(indiceMed===0?'1':'2.5'):null,unidad:med?.formato??null,
       fecha_inicio:dia(n),fecha_fin:fin===null?null:dia(fin),tipo_frecuencia:'diaria',horarios:horas,dias_semana:null,intervalo_horas:null,ancla_en:null,hora_inicio:null,
       zona_horaria:m.zona_horaria,vigor_desde_en:hora(n, '00:00'),vigor_hasta_en:null,prescriptor:'Equipo veterinario de ejemplo',observaciones:null,motivo_cambio:null};
-    const t:Tratamiento={id:id(),mascota_id:m.id,nombre,tipo:med?'medicamento':'cuidado',estado:'en_curso',creado_por_id:gestor!.id,version_actual:pauta,versiones:[pauta],medicamento_id:med?.id??null};
+    const t:Tratamiento={id:id(),mascota_id:m.id,nombre,tipo:med?'medicamento':'cuidado',estado:'en_curso',creado_por_id:m.propietario_id,version_actual:pauta,versiones:[pauta],medicamento_id:med?.id??null};
     d.tratamientos.push(t);return t;
   }
   function toma(t:Tratamiento,n:number,estado:'administrada'|'omitida',h?:string){
     const v=t.version_actual, programada=hora(n,h??v.horarios![0]);
     const r={id:id(),tratamiento_id:t.id,version_tratamiento_id:v.id,fecha_hora_programada:programada,
-      registrado_por_id:gestor!.id,estado,fecha_hora_real:estado==='administrada'?programada:null,
+      registrado_por_id:t.creado_por_id,estado,fecha_hora_real:estado==='administrada'?programada:null,
       cantidad_real:estado==='administrada'?v.cantidad:null,unidad_real:estado==='administrada'?v.unidad:null,
-      realizado_por_nombre:null,realizado_por_usuario_id:estado==='administrada'?gestor!.id:null,observaciones:'Registro ficticio',motivo_omision:estado==='omitida'?'Omisión de ejemplo':null};
+      realizado_por_nombre:null,realizado_por_usuario_id:estado==='administrada'?t.creado_por_id:null,observaciones:'Registro ficticio',motivo_omision:estado==='omitida'?'Omisión de ejemplo':null};
     d.resoluciones.push(r);
     if(t.stock&&estado==='administrada')t.stock.movimientos.push({id:id(),cantidad:-Number(v.cantidad),fecha:programada,motivo:'Dosis administrada',autor:nombreGestor,resolucion_id:r.id});
   }
@@ -105,13 +105,13 @@ export function ampliarEjemplos(d: DatosDemo): boolean {
 
   const movimiento=(tipo:'entrada'|'salida',n:number,motivo:string):MovimientoRefugio=>({id:id(),tipo,fecha:dia(n),motivo,autor:nombreGestor,procedencia_destino:'Red de acogida ficticia'});
   ['Faro','Arce','Bambú','Lía','Senda','Chispa','Castaño','Copito','Bruno II','Junco','Miel','Bola'].forEach((nombre,i)=>{
-    const m=mascota(nombre,1+i%4);
+    const m=mascota(nombre,1+i%4,undefined,{propietario_id:refugioDemoId});
     const edadEntrada=-43+i*3;
     const movimientos=[movimiento('entrada',edadEntrada,'Entrada para seguimiento')];
     if(i%3===0)movimientos.push(movimiento('salida',edadEntrada+7,'Salida a acogida'));
     if(i%6===0)movimientos.push(movimiento('entrada',edadEntrada+13,'Reingreso tras acogida'));
     const activo=movimientos.at(-1)?.tipo==='entrada';
-    d.refugio.animales.push({mascota:m,estado:estadosRefugio[(i+1)%estadosRefugio.length].clave,movimientos});
+    d.refugio.animales.push({mascota:m,centro_id:refugioDemoId,estado:estadosRefugio[(i+1)%estadosRefugio.length].clave,movimientos});
     consulta(m,edadEntrada+2,'Consulta de ingreso','Evaluación ficticia de acogida.');
     if(activo&&i%2===0) {
       cita(m,i+1,'Consulta de control del centro');

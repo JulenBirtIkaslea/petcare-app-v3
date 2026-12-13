@@ -1,4 +1,4 @@
-import { MascotaApi } from './api';
+import { MascotaApi, RegistroSanitario, Tratamiento } from './api';
 
 export const estadosRefugio = [
   { clave: 'ingreso', etiqueta: 'Ingreso' },
@@ -12,6 +12,7 @@ export const permisosRefugio = [
   { clave: 'consultas', etiqueta: 'Registrar consultas' },
   { clave: 'tratamientos', etiqueta: 'Gestionar tratamientos' },
   { clave: 'dosis', etiqueta: 'Registrar dosis' },
+  { clave: 'ficha', etiqueta: 'Editar ficha' },
 ] as const;
 export type PermisoRefugio = typeof permisosRefugio[number]['clave'];
 
@@ -22,6 +23,7 @@ export interface MovimientoRefugio {
   procedencia_destino: string;
   motivo: string;
   autor: string;
+  adopcion?: boolean;
 }
 
 export interface AnimalRefugio {
@@ -41,9 +43,23 @@ export interface CuidadorRefugio extends AccesoRefugio {
   correo: string;
 }
 export interface VistaRefugio {
+  nombre?: string;
   gestor: boolean;
   permisos: PermisoRefugio[];
   animales: AnimalRefugio[];
+}
+
+export interface InvitacionRefugio extends AccesoRefugio {
+  centro_id: number;
+  correo: string;
+  codigo: string;
+  caduca_en: string;
+}
+export interface DocumentoSalida {
+  mascota: MascotaApi;
+  salida: MovimientoRefugio;
+  historial: RegistroSanitario[];
+  tratamientos: Tratamiento[];
 }
 
 /** Un movimiento posterior el mismo día se guarda después del anterior. */

@@ -1,4 +1,4 @@
-import { Component, computed, inject, OnInit, signal } from '@angular/core';
+import { Component, computed, inject, input, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { ServicioIdioma } from '../../core/services/servicio-idioma';
@@ -13,9 +13,13 @@ const completados = ['realizada', 'completada', 'administrada'];
 const pendientes = ['pendiente', 'programada', 'atrasada', 'pendiente_confirmacion'];
 
 @Component({
+  selector:'app-estadisticas',
   imports: [FormsModule, RouterLink, EstadoPaginaComponent, GraficoComponent, TraducirPipe],
   template: `
-    <a class="volver" routerLink="/mascotas">{{ '← Mis mascotas' | traducir }}</a>
+    @if (resumen()) {
+      <div class="titulo-seccion"><h2>{{ 'Dashboard de mascotas' | traducir }} · {{ 'Últimos 30 días' | traducir }}</h2><a routerLink="/mascotas/estadisticas">{{ 'Ver gráficos y filtros' | traducir }}</a></div>
+    } @else {
+    <a class="volver" routerLink="/inicio">{{ '← Inicio' | traducir }}</a>
     <div class="titulo-pagina"><div><h1>{{ 'Dashboard de mascotas' | traducir }}</h1><p>{{ 'Actividad sanitaria y cuidados de tus mascotas.' | traducir }}</p></div></div>
     <div class="panel filtros filtros-superiores">
       <label>{{ 'Periodo' | traducir }}<select [ngModel]="periodo()" [disabled]="ocupado()" (ngModelChange)="cambiarPeriodo(+$event)">
@@ -32,19 +36,23 @@ const pendientes = ['pendiente', 'programada', 'atrasada', 'pendiente_confirmaci
         @for (opcion of tipos; track opcion.clave) { <option [value]="opcion.clave">{{ opcion.etiqueta | traducir }}</option> }
       </select></label>
     </div>
+    }
     <app-estado [ocupado]="ocupado()" [error]="error()" />
     @if (error()) { <button type="button" class="boton" (click)="cargar()">{{ 'Reintentar carga' | traducir }}</button> }
     @if (datos()) {
       <div class="rejilla-graficos">
         <app-grafico tipo="donut" titulo="Cuidados completados y pendientes" nota="No incluye cancelaciones ni dosis omitidas." [filas]="donut()" [series]="['Cuidados']" />
-        <app-grafico tipo="barras" titulo="Actividad por mascota" [filas]="barras()" [series]="['Cuidados programados', 'Consultas registradas']" />
-        <app-grafico tipo="linea" titulo="Registros sanitarios en el tiempo" [filas]="linea()" [series]="['Consultas registradas', 'Dosis registradas']" />
+        @if(!resumen()){
+          <app-grafico tipo="barras" titulo="Actividad por mascota" [filas]="barras()" [series]="['Cuidados programados', 'Consultas registradas']" />
+          <app-grafico tipo="linea" titulo="Registros sanitarios en el tiempo" [filas]="linea()" [series]="['Consultas registradas', 'Dosis registradas']" />
+        }
       </div>
     }
   `,
 })
 export class EstadisticasComponent extends PaginaApi implements OnInit {
   private readonly idioma = inject(ServicioIdioma);
+  readonly resumen = input(false);
   readonly periodo = signal(30);
   readonly mascotaId = signal(0);
   readonly tipo = signal('');

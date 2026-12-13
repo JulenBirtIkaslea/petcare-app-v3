@@ -1,9 +1,11 @@
 import { provideHttpClient } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { provideRouter, Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { routes } from '../../app.routes';
 import { ServicioDemoLocal } from '../../core/services/servicio-demo-local';
+import { AnimalRefugio, presenteEn, VistaRefugio } from '../../shared/models/refugio';
+import { fechaLocal } from '../../shared/models/api';
 
 describe('Pantallas V2 con datos ficticios reales del simulador', () => {
   beforeEach(() => {
@@ -40,7 +42,7 @@ describe('Pantallas V2 con datos ficticios reales del simulador', () => {
   });
 
   it('muestra al gestor los gráficos de refugio y la edición del equipo', async () => {
-    const n = await abrir('/refugio');
+    const n = await abrir('/refugio', 'refugio');
     const main = n.routeNativeElement!.querySelector('main')!;
     expect(main.querySelectorAll('app-grafico')).toHaveLength(3);
     expect(main.textContent).toContain('Evolución de animales activos');
@@ -53,7 +55,7 @@ describe('Pantallas V2 con datos ficticios reales del simulador', () => {
   });
 
   it('muestra al cuidador solo sus animales y oculta las acciones no autorizadas', async () => {
-    const n = await abrir('/refugio', 'cuidador');
+    const n = await abrir('/refugio', 'cuidador-refugio');
     const main = n.routeNativeElement!.querySelector('main')!;
     const botones = [...main.querySelectorAll<HTMLButtonElement>('nav button')];
     expect(botones.some(b => b.textContent?.includes('Cuidadores'))).toBe(false);
@@ -68,5 +70,60 @@ describe('Pantallas V2 con datos ficticios reales del simulador', () => {
     expect(main.textContent).toContain('Registrar consulta');
     expect(main.textContent).not.toContain('Registrar salida');
     expect(main.textContent).not.toContain('Nuevo tratamiento');
+  });
+
+  it('abre Inicio con el resumen y no muestra urgencias en las tarjetas', async () => {
+    const n = await abrir('/inicio');
+    let main = n.routeNativeElement!.querySelector('main')!;
+    expect(main.querySelector('app-estadisticas app-grafico')).not.toBeNull();
+    expect(main.querySelector('a[href="/mascotas/estadisticas"]')).not.toBeNull();
+    await n.navigateByUrl('/mascotas');
+    await n.fixture.whenStable(); n.detectChanges();
+    main = n.routeNativeElement!.querySelector('main')!;
+    expect(main.querySelector('.tarjeta-mascota .acceso-emergencia')).toBeNull();
+    expect(main.querySelector('a[href="/mascotas/papelera"]')).not.toBeNull();
+    expect(n.routeNativeElement?.querySelector('nav a[href="/refugio"]')).toBeNull();
+    expect(main.textContent).not.toContain('Adopción');
+    await n.navigateByUrl('/refugio');
+    expect(TestBed.inject(Router).url).toBe('/inicio');
+  });
+
+  it('abre el nuevo refugio vacío sin mostrar ni permitir el espacio Personal', async () => {
+    await TestBed.inject(ServicioDemoLocal).enviar('POST','registro',{
+      nombre:'Nueva cuenta',correo:'refugio@example.test',contrasena:'NuevaClave123',contrasena_confirmation:'NuevaClave123',
+      espacio:'refugio',modo_refugio:'crear',nombre_refugio:'Refugio nuevo',
+    });
+    const n = await RouterTestingHarness.create('/');
+    await n.fixture.whenStable(); n.detectChanges();
+    expect(n.routeNativeElement?.querySelector('main h1')?.textContent).toContain('Refugio nuevo');
+    expect(n.routeNativeElement?.querySelector('nav a[href="/historial"]')).toBeNull();
+    expect(n.routeNativeElement?.querySelector('nav a[href="/inicio"]')).toBeNull();
+    await n.navigateByUrl('/mascotas/1');
+    expect(TestBed.inject(Router).url).toBe('/refugio');
+  });
+
+  it('encuentra una salida, su documento y la ficha de emergencia del animal', async () => {
+    const n = await abrir('/refugio', 'refugio');
+    const demo = TestBed.inject(ServicioDemoLocal);
+    const {animales} = await demo.get<VistaRefugio>('refugio');
+    const a = animales.find(a=>presenteEn(a))!;
+    const id = a.mascota.id;
+    await demo.enviar('PATCH',`refugio/animales/${id}`,{clinica_habitual:'Clínica del refugio'});
+    const salida = await demo.enviar<AnimalRefugio>('POST',`refugio/animales/${id}/movimientos`,{tipo:'salida',fecha:fechaLocal(),procedencia_destino:'Acogida familiar',motivo:'Adopción',adopcion:true});
+    const movimiento = salida.movimientos.at(-1)!.id;
+    await n.navigateByUrl(`/refugio/animales/${id}/salida/${movimiento}`);
+    await n.fixture.whenStable(); n.detectChanges();
+    expect(n.routeNativeElement?.querySelector('.documento-salida')?.textContent).toContain('Clínica del refugio');
+    await n.navigateByUrl(`/refugio?animal=${id}`);
+    await n.fixture.whenStable(); n.detectChanges();
+    const main = n.routeNativeElement!.querySelector('main')!;
+    expect(main.querySelector('button[aria-pressed="true"]')?.textContent).toContain('Salidas');
+    expect(main.querySelector(`a[href="/refugio/animales/${id}/salida/${movimiento}"]`)).not.toBeNull();
+    expect(main.textContent).toContain('Salida por adopción');
+    expect(main.textContent).not.toContain('Preparar traspaso');
+    await n.navigateByUrl(`/refugio/animales/${id}/emergencia`);
+    await n.fixture.whenStable(); n.detectChanges();
+    expect(n.routeNativeElement?.querySelector('.impresion-clinica')?.textContent).toContain('Clínica del refugio');
+    expect(n.routeNativeElement?.querySelector('.impresion-clinica')?.textContent).toContain(a.mascota.nombre);
   });
 });

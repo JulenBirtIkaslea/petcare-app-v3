@@ -5,6 +5,7 @@ import { NavigationEnd, Router } from '@angular/router';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { filter } from 'rxjs';
 import { traduccionesEuskera } from '../../shared/i18n/eu';
+import { etiquetasInternas } from '../../shared/i18n/etiquetas';
 
 export type Idioma = 'es' | 'eu';
 const CLAVE_IDIOMA = 'petcare.idioma';
@@ -42,7 +43,9 @@ export class ServicioIdioma {
   }
 
   traducir(texto: string): string {
-    return this.idioma() === 'eu' ? (traduccionesEuskera[texto] ?? texto) : texto;
+    const etiqueta = Object.hasOwn(etiquetasInternas, texto) ? etiquetasInternas[texto] : texto;
+    return this.idioma() === 'eu'
+      ? (traduccionesEuskera[etiqueta] ?? traduccionesEuskera[texto] ?? etiqueta) : etiqueta;
   }
 
   private recuperar(): Idioma {

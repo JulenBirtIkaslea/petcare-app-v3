@@ -12,10 +12,10 @@ import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
   template: `
     <a class="salto" href="#contenido">{{ 'Saltar al contenido' | traducir }}</a>
     <aside class="barra" [class.menu-abierto]="menuAbierto()" (keydown.escape)="cerrarMenu(true)">
-      <a class="marca" routerLink="/inicio"
+      <a class="marca" [routerLink]="app.espacio()==='refugio'?'/refugio':'/inicio'"
         ><span class="simbolo">✣</span> PetCare<span class="punto">.</span></a
       >
-      @if (app.usuario()) {
+      @if (app.usuario() && app.espacio()==='personal') {
         <a class="boton acceso-emergencia" routerLink="/emergencia" (click)="cerrarMenu()" routerLinkActive="seleccionado" ariaCurrentWhenActive="page">
           <span aria-hidden="true">✚</span> {{ 'Emergencia veterinaria' | traducir }}
         </a>
@@ -23,7 +23,7 @@ import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
       <button #botonMenu type="button" class="boton menu-movil" aria-controls="navegacion-principal" [attr.aria-expanded]="menuAbierto()" (click)="menuAbierto.set(!menuAbierto())">{{ (menuAbierto()?'Cerrar menú':'Menú') | traducir }} <span aria-hidden="true">{{ menuAbierto()?'×':'☰' }}</span></button>
       <p class="etiqueta-nav">{{ 'ESPACIO DE CUIDADOS' | traducir }}</p>
       <nav id="navegacion-principal" [attr.aria-label]="'Navegación principal' | traducir">
-        @if(app.usuario()){@for (enlace of enlaces; track enlace.ruta) {
+        @if(app.usuario()){@for (enlace of enlacesVisibles; track enlace.ruta) {
           <a
             [routerLink]="enlace.ruta"
             (click)="cerrarMenu()"
@@ -104,6 +104,9 @@ export class EstructuraComponent extends PaginaApi implements OnInit {
     { ruta: '/cuenta', nombre: 'Mi cuenta', icono: '⚙' },
     { ruta: '/ayuda', nombre: 'Ayuda', icono: '?' },
   ];
+  get enlacesVisibles(){
+    return this.enlaces.filter(e=>['/cuenta','/ayuda'].includes(e.ruta)||(this.app.espacio()==='refugio'?e.ruta==='/refugio':e.ruta!=='/refugio'));
+  }
   get iniciales(){return (this.app.usuario()?.nombre??'Pet Care').trim().split(/\s+/).slice(0,2).map(p=>p[0]).join('').toUpperCase();}
   ngOnInit(){void this.app.inicializar();}
   salir(){void this.ejecutar(()=>this.app.salir());}

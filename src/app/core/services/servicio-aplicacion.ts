@@ -12,6 +12,7 @@ export class ServicioAplicacion {
   readonly api = inject(ServicioApi);
   private readonly router = inject(Router);
   readonly usuario = signal<Usuario | null>(null);
+  readonly espacio = computed(() => this.usuario()?.espacio ?? 'personal');
   readonly mascotas = signal<MascotaApi[]>([]);
   readonly especies = signal<Especie[]>([]);
   readonly razas = signal<Raza[]>([]);
@@ -30,7 +31,11 @@ export class ServicioAplicacion {
       const estado = await this.api.get<EstadoApi>('estado');
       if (!estado.base_de_datos_habilitada) { this.estado.set('pendiente'); this.limpiar(); return; }
       this.estado.set('disponible');
-      try { this.usuario.set(await this.api.get<Usuario>('yo')); await this.recargarMascotas(); }
+      try {
+        const usuario = await this.api.get<Usuario>('yo');
+        this.usuario.set(usuario);
+        await this.recargarMascotas();
+      }
       catch (e) {
         this.limpiar();
         if (!(e instanceof HttpErrorResponse && e.status === 401)) throw e;
@@ -39,7 +44,8 @@ export class ServicioAplicacion {
   }
   async recargarMascotas(): Promise<void> {
     if (!this.conectado()) return;
-    const [mascotas] = await Promise.all([this.api.get<MascotaApi[]>('mascotas'), this.recargarCatalogos()]);
+    const mascotasVisibles = this.espacio() === 'personal' ? this.api.get<MascotaApi[]>('mascotas') : Promise.resolve([]);
+    const [mascotas] = await Promise.all([mascotasVisibles, this.recargarCatalogos()]);
     this.mascotas.set(mascotas);
     if (!mascotas.some(m => m.id === this.mascotaSeleccionada())) this.mascotaSeleccionada.set(mascotas[0]?.id ?? 0);
   }

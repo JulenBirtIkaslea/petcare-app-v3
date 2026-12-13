@@ -1,9 +1,9 @@
 import { Injectable } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Auditoria, Dosis, Evento, MascotaApi, RegistroSanitario, Tratamiento, Usuario, VersionTratamiento, fechaLocal } from '../../shared/models/api';
-import { AgendaLocal, CuentaLocal, DatosDemo, catalogosDemo, crearDatosDemo, mascotaVacia, prepararRefugio } from './demo-local-datos';
+import { AgendaLocal, CentroLocal, CuentaLocal, DatosDemo, catalogosDemo, crearDatosDemo, cuidadorRefugioDemoId, mascotaVacia, prepararRefugio, refugioDemoId, separarRefugioDemo } from './demo-local-datos';
 import { PermisoMascota, permisosMascota } from '../../shared/models/permisos';
-import { AnimalRefugio, PermisoRefugio, VistaRefugio, estadosRefugio, permisosRefugio, presenteEn } from '../../shared/models/refugio';
+import { AnimalRefugio, DocumentoSalida, MovimientoRefugio, PermisoRefugio, VistaRefugio, estadosRefugio, permisosRefugio, presenteEn } from '../../shared/models/refugio';
 import { ActividadSanitaria, DatosEstadisticas, sumarDias } from '../../shared/models/estadisticas';
 import { cantidadStock, formatosMedicamento, ResumenStock } from '../../shared/models/catalogos';
 import { ampliarEjemplos } from './demo-local-ejemplos';
@@ -16,6 +16,10 @@ const ahora = () => new Date().toISOString();
 const texto = (valor: unknown) => String(valor ?? '').trim();
 const nombreNormalizado = (valor: unknown) => texto(valor).replace(/\s+/g, ' ');
 const abiertos = ['pendiente', 'programada', 'atrasada', 'pendiente_confirmacion'];
+const recursosPersonales = ['mascotas', 'papelera', 'calendario', 'estadisticas', 'compartir'];
+const plazoPapelera = 30 * 86400000;
+const caducada = (m: MascotaApi) => Boolean(m.eliminado_en && Date.parse(m.eliminado_en) + plazoPapelera <= Date.now());
+const codigoDeUnUso = () => crypto.randomUUID().replaceAll('-', '').slice(0, 16).toUpperCase().match(/.{4}/g)!.join('-');
 const permisosElegidos = (valor: unknown): PermisoMascota[] =>
   Array.isArray(valor) ? permisosMascota.filter(p => valor.includes(p.clave)).map(p => p.clave) : [];
 function fallo(mensaje: string, status = 422): never { throw new HttpErrorResponse({ status, error: { message: mensaje } }); }
@@ -90,6 +94,10 @@ export class ServicioDemoLocal {
       if (d.version !== 1 || !Array.isArray(d.cuentas) || !Array.isArray(d.mascotas) || !Array.isArray(d.agenda)) throw new Error();
       const preparado = prepararRefugio(d);
       catalogosDemo(preparado);
+      const migrado = separarRefugioDemo(preparado);
+      const vencidas = preparado.mascotas.filter(caducada);
+      vencidas.forEach(m => this.purgarMascota(preparado, m.id));
+      if (migrado || vencidas.length) this.guardar(preparado);
       return preparado;
     } catch { return fallo('Los datos locales no se pueden leer. Restablece la demostración desde Mi cuenta o borra los datos del sitio.'); }
   }
@@ -126,13 +134,42 @@ export class ServicioDemoLocal {
   private presentar(d: DatosDemo, m: MascotaApi, u: Usuario): MascotaApi {
     return { ...m, especie: catalogosDemo(d).especies.find(e => e.id === m.especie_id) ?? m.especie, permiso: this.permiso(d, m, u)!, permisos: this.capacidades(d, m, u), numero_propietarios: 1 + d.colaboradores.filter(c => c.mascota_id === m.id && c.permiso === 'propietario').length, restaurable: !!m.eliminado_en };
   }
+  private presentarUsuario(u: Usuario): Usuario {
+    return { ...u, espacio: u.espacio ?? 'personal' };
+  }
+  private exigirEspacio(u: Usuario, recurso: string) {
+    const refugio = u.espacio === 'refugio';
+    if ((!refugio && recurso === 'refugio') || (refugio && recursosPersonales.includes(recurso))) {
+      fallo('Esta función no está disponible para tu tipo de cuenta.', 403);
+    }
+  }
+  private purgarMascota(d: DatosDemo, id: number) {
+    const tratamientos = new Set(d.tratamientos.filter(t => t.mascota_id === id).map(t => t.id));
+    d.mascotas = d.mascotas.filter(m => m.id !== id);
+    d.historial = d.historial.filter(r => r.mascota_id !== id);
+    d.tratamientos = d.tratamientos.filter(t => t.mascota_id !== id);
+    d.resoluciones = d.resoluciones.filter(r => !tratamientos.has(r.tratamiento_id));
+    d.agenda = d.agenda.filter(a => a.mascota_id !== id);
+    d.colaboradores = d.colaboradores.filter(c => c.mascota_id !== id);
+    d.codigos = d.codigos.filter(c => c.mascota_id !== id);
+    d.auditoria = d.auditoria.filter(a => a.mascota_id !== id);
+  }
+  private desasignarTareas(d: DatosDemo, actor: Usuario, usuario: number, mascota?: number) {
+    for (const a of d.agenda) {
+      if (a.tipo !== 'tareas' || a['eliminado_en'] || !abiertos.includes(a.estado) ||
+          a['responsable_id'] !== usuario || (mascota !== undefined && a.mascota_id !== mascota)) continue;
+      const anterior = copiar(a);
+      a['responsable_id'] = null;
+      this.auditar(d, actor, a.mascota_id, a.tipo, a.id, 'desasignar', anterior, a);
+    }
+  }
   private async hash(valor: string, sal: string): Promise<string> {
     const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(sal + ':' + valor));
     return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('');
   }
   private async verificar(c: CuentaLocal | undefined, contrasena: unknown): Promise<boolean> {
     if (!c) return false;
-    if (!c.hash && (c.usuario.id === 1 || c.usuario.id === 2)) return contrasena === 'Birtlh123.';
+    if (!c.hash && [1, 2, refugioDemoId, cuidadorRefugioDemoId].includes(c.usuario.id)) return contrasena === 'Birtlh123.';
     return await this.hash(String(contrasena ?? ''), c.sal) === c.hash;
   }
   private async confirmar(d: DatosDemo, u: Usuario, entrada: Entrada): Promise<void> {
@@ -156,9 +193,10 @@ export class ServicioDemoLocal {
     const d = this.leer(); const url = new URL(ruta, 'https://demo.invalid/'); const p = url.pathname.split('/').filter(Boolean); const q = url.searchParams;
     if (p[0] === 'estado') return { aplicacion: 'PetCare', estado: 'disponible', base_de_datos_habilitada: true, modo: 'demo' } as T;
     const u = this.usuario(d); let resultado: unknown;
+    this.exigirEspacio(u, p[0]);
     if (p[0] === 'yo') {
       if (ampliarEjemplos(d)) this.guardar(d);
-      resultado = u;
+      resultado = this.presentarUsuario(u);
     }
     else if (p[0] === 'especies') resultado = catalogosDemo(d).especies;
     else if (p[0] === 'razas') resultado = catalogosDemo(d).razas.filter(r => !q.has('especie_id') || r.especie_id === Number(q.get('especie_id')));
@@ -166,6 +204,7 @@ export class ServicioDemoLocal {
     else if (p[0] === 'refugio') resultado = this.leerRefugio(d, u, p, q);
     else if (p[0] === 'estadisticas') resultado = this.estadisticas(d, u, q);
     else if (p[0] === 'calendario') resultado = this.calendario(d, u, q);
+    else if (p[0] === 'papelera') resultado = d.mascotas.filter(m => m.eliminado_en && m.propietario_id === u.id).map(m => this.presentar(d, m, u));
     else if (p[0] === 'mascotas' && !p[1]) resultado = d.mascotas.filter(m => !m.eliminado_en && this.permiso(d, m, u)).map(m => this.presentar(d, m, u));
     else if (p[0] === 'mascotas') {
       const m = this.mascota(d, Number(p[1]), u);
@@ -200,29 +239,51 @@ export class ServicioDemoLocal {
     if (ruta === 'inicio-sesion') {
       const c = d.cuentas.find(c => c.usuario.correo.toLowerCase() === texto(entrada['correo']).toLowerCase());
       if (!await this.verificar(c, entrada['contrasena'])) fallo('El correo o la contraseña no son correctos.');
-      ampliarEjemplos(d); this.guardar(d); this.abrir(c!.usuario.id, entrada['recordar'] === true); return copiar(c!.usuario);
+      ampliarEjemplos(d); this.guardar(d); this.abrir(c!.usuario.id, entrada['recordar'] === true); return this.presentarUsuario(c!.usuario);
     }
     if (ruta === 'registro') {
       const correo = requerido(entrada, 'correo').toLowerCase();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo)) fallo('Introduce un correo electrónico válido.');
       if (d.cuentas.some(c => c.usuario.correo.toLowerCase() === correo)) fallo('Ya existe una cuenta local con este correo.');
-      const c: CuentaLocal = { usuario: { id: d.siguienteId++, nombre: requerido(entrada, 'nombre'), correo, zona_horaria: 'Europe/Madrid' }, sal: '', hash: '' };
-      await this.credencial(c, this.clave(entrada)); d.cuentas.push(c); this.guardar(d); this.abrir(c.usuario.id); return { usuario: copiar(c.usuario) };
+      const espacio = entrada['espacio'] ?? 'personal';
+      if (espacio !== 'personal' && espacio !== 'refugio') fallo('Selecciona un espacio de trabajo válido.');
+      const c: CuentaLocal = { usuario: { id: d.siguienteId++, nombre: requerido(entrada, 'nombre'), correo, zona_horaria: 'Europe/Madrid', espacio }, sal: '', hash: '' };
+      if (espacio === 'refugio') {
+        if (entrada['modo_refugio'] === 'crear') {
+          const nombre = nombreNormalizado(requerido(entrada, 'nombre_refugio'));
+          if (nombre.length > 100) fallo('El nombre del refugio no puede superar 100 caracteres.');
+          d.refugio.centros!.push({ id: d.siguienteId++, gestor_id: c.usuario.id, nombre });
+        } else if (entrada['modo_refugio'] === 'unirse') this.canjearInvitacionRefugio(d, c.usuario, entrada);
+        else fallo('Elige crear un refugio o unirte con una invitación.');
+      }
+      await this.credencial(c, this.clave(entrada)); d.cuentas.push(c); this.guardar(d); this.abrir(c.usuario.id); return { usuario: this.presentarUsuario(c.usuario) };
     }
     const u = this.usuario(d); let resultado: unknown = {};
+    this.exigirEspacio(u, p[0]);
     if (ruta === 'yo') {
       await this.confirmar(d, u, entrada);
       if (metodo === 'DELETE') {
         if (d.mascotas.some(m => !m.eliminado_en && this.permiso(d, m, u) === 'propietario')) fallo('Elimina primero las mascotas de tu cuenta.');
-        if (u.id === 1) fallo('La cuenta gestora del refugio de prueba no se puede eliminar.');
-        d.cuentas = d.cuentas.filter(c => c.usuario.id !== u.id); d.colaboradores = d.colaboradores.filter(c => c.usuario_id !== u.id); d.refugio.cuidadores = d.refugio.cuidadores.filter(c => c.usuario_id !== u.id); this.guardar(d); this.cerrar(); return {};
+        if (u.id === 1 || u.id === refugioDemoId) fallo('La cuenta gestora de la demostración no se puede eliminar.');
+        const centro = d.refugio.centros?.find(c => c.gestor_id === u.id);
+        if (centro) {
+          if (d.refugio.animales.some(a => a.centro_id === centro.id) || d.refugio.cuidadores.some(c => c.centro_id === centro.id)) {
+            fallo('No se puede eliminar la cuenta gestora mientras el refugio tenga animales o cuidadores.');
+          }
+          d.refugio.centros = d.refugio.centros?.filter(c => c.id !== centro.id);
+          d.refugio.invitaciones = d.refugio.invitaciones?.filter(i => i.centro_id !== centro.id);
+        }
+        d.mascotas.filter(m => m.eliminado_en && m.propietario_id === u.id).forEach(m => this.purgarMascota(d, m.id));
+        this.desasignarTareas(d, u, u.id);
+        d.cuentas = d.cuentas.filter(c => c.usuario.id !== u.id); d.colaboradores = d.colaboradores.filter(c => c.usuario_id !== u.id); d.refugio.cuidadores = d.refugio.cuidadores.filter(c => c.usuario_id !== u.id);
+        this.guardar(d); this.cerrar(); return {};
       }
       const correo = requerido(entrada, 'correo').toLowerCase();
       if (correo !== u.correo && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo)) fallo('Introduce un correo electrónico válido.');
       if (d.cuentas.some(c => c.usuario.id !== u.id && c.usuario.correo.toLowerCase() === correo)) fallo('Este correo ya está en uso.');
       u.nombre = requerido(entrada, 'nombre'); u.correo = correo; u.zona_horaria = zona(entrada['zona_horaria']);
       if ('telefono_emergencia' in entrada) u.telefono_emergencia = telefono(entrada['telefono_emergencia']);
-      resultado = u;
+      resultado = this.presentarUsuario(u);
     } else if (ruta === 'contrasena') {
       await this.confirmar(d, u, entrada); await this.credencial(d.cuentas.find(c => c.usuario.id === u.id)!, this.clave(entrada));
     } else if (['especies', 'razas', 'medicamentos'].includes(ruta) && metodo === 'POST') {
@@ -240,6 +301,15 @@ export class ServicioDemoLocal {
       const m = this.validarMascota(d, entrada, mascotaVacia(d.siguienteId++, u.id)); d.mascotas.push(m); resultado = this.presentar(d, m, u);
       this.auditar(d, u, m.id, 'mascotas', m.id, 'crear', null, m);
     } else if (p[0] === 'mascotas') {
+      if (p[2] === 'restaurar' && metodo === 'POST') {
+        const m = d.mascotas.find(m => m.id === Number(p[1]) && m.propietario_id === u.id && m.eliminado_en && !caducada(m));
+        if (!m) fallo('No se encontró una mascota recuperable.', 404);
+        const anterior = copiar(m);
+        m.eliminado_en = null;
+        this.auditar(d, u, m.id, 'mascotas', m.id, 'restaurar', anterior, m);
+        this.guardar(d);
+        return this.presentar(d, m, u);
+      }
       const abandonar = metodo === 'DELETE' && p[2] === 'colaboradores' && Number(p[3]) === u.id;
       const capacidad: PermisoMascota | undefined =
         p[2] === 'historial' ? 'historial'
@@ -255,17 +325,10 @@ export class ServicioDemoLocal {
           if (m.propietario_id !== u.id) d.colaboradores = d.colaboradores.filter(c => !(c.mascota_id === m.id && c.usuario_id === u.id));
           else if (otros.length) { m.propietario_id = otros[0].usuario_id; d.colaboradores = d.colaboradores.filter(c => !(c.mascota_id === m.id && c.usuario_id === m.propietario_id)); }
           else {
-            const tratamientos = d.tratamientos.filter(t => t.mascota_id === m.id).map(t => t.id);
-            d.mascotas = d.mascotas.filter(a => a.id !== m.id);
-            d.historial = d.historial.filter(a => a.mascota_id !== m.id);
-            d.tratamientos = d.tratamientos.filter(a => a.mascota_id !== m.id);
-            d.resoluciones = d.resoluciones.filter(a => !tratamientos.includes(a.tratamiento_id));
-            d.agenda = d.agenda.filter(a => a.mascota_id !== m.id);
-            d.colaboradores = d.colaboradores.filter(a => a.mascota_id !== m.id);
-            d.codigos = d.codigos.filter(a => a.mascota_id !== m.id);
-            d.auditoria = d.auditoria.filter(a => a.mascota_id !== m.id);
-            this.guardar(d); return {};
+            m.eliminado_en = ahora();
+            for (const codigo of d.codigos.filter(c => c.mascota_id === m.id && !c.usado_en)) codigo.cancelado_en ??= m.eliminado_en;
           }
+          if (!m.eliminado_en) this.desasignarTareas(d, u, u.id, m.id);
         } else { Object.assign(m, this.validarMascota(d, entrada, m)); resultado = this.presentar(d, m, u); }
         this.auditar(d, u, m.id, 'mascotas', m.id, metodo === 'DELETE' ? 'eliminar' : 'actualizar', anterior, m);
       } else if (p[2] === 'fotografia') {
@@ -284,7 +347,7 @@ export class ServicioDemoLocal {
         if (metodo === 'DELETE') { const c = d.codigos.find(c => c.id === Number(p[3]) && c.mascota_id === m.id); if (!c) fallo('Código no encontrado.', 404); c.cancelado_en = ahora(); }
         else {
           await this.confirmar(d, u, entrada); const permiso = entrada['permiso']; if (permiso !== 'propietario' && permiso !== 'ayudante') fallo('Permiso no válido.');
-          const codigo = crypto.randomUUID().replaceAll('-', '').slice(0, 16).toUpperCase().match(/.{4}/g)!.join('-');
+          const codigo = codigoDeUnUso();
           d.codigos.push({ id: d.siguienteId++, mascota_id: m.id, codigo, permiso, permisos: permiso === 'ayudante' ? permisosElegidos(entrada['permisos']) : [], creado_por_id: u.id, caduca_en: new Date(Date.now() + 20 * 60000).toISOString(), usado_en: null, cancelado_en: null }); resultado = { codigo };
         }
       } else if (p[2] === 'colaboradores') {
@@ -337,7 +400,10 @@ export class ServicioDemoLocal {
         d.colaboradores.push(c);
       }
     }
-    if (nuevo === null) d.colaboradores = d.colaboradores.filter(a => a !== c);
+    if (nuevo === null) {
+      d.colaboradores = d.colaboradores.filter(a => a !== c);
+      this.desasignarTareas(d, actor, id, m.id);
+    }
     else if (c && (nuevo === 'ayudante' || nuevo === 'propietario')) {
       c.permiso = nuevo;
       c.permisos = nuevo === 'ayudante' ? permisosElegidos(e['permisos']) : [];
@@ -345,14 +411,29 @@ export class ServicioDemoLocal {
     this.auditar(d, actor, m.id, 'colaboradores', id, nuevo ? 'actualizar' : 'revocar', previo, nuevo);
   }
 
-  private accesoRefugio(d: DatosDemo, u: Usuario): VistaRefugio {
-    const gestor = u.id === 1;
+  private accesoRefugio(d: DatosDemo, u: Usuario): VistaRefugio & { centro?: CentroLocal } {
+    if (u.espacio !== 'refugio') return { gestor: false, permisos: [], animales: [] };
+    const propio = d.refugio.centros?.find(c => c.gestor_id === u.id);
     const acceso = d.refugio.cuidadores.find(c => c.usuario_id === u.id);
+    const centro = propio ?? d.refugio.centros?.find(c => c.id === acceso?.centro_id);
+    if (!centro) return { gestor: false, permisos: [], animales: [] };
+    const gestor = !!propio;
     return {
-      gestor,
+      centro, gestor, nombre: centro.nombre,
       permisos: gestor ? permisosRefugio.map(p => p.clave) : acceso?.permisos ?? [],
-      animales: gestor || acceso?.todos ? d.refugio.animales : d.refugio.animales.filter(a => acceso?.animal_ids.includes(a.mascota.id)),
+      animales: d.refugio.animales.filter(a => a.centro_id === centro.id && (gestor || acceso?.todos || acceso?.animal_ids.includes(a.mascota.id))),
     };
+  }
+
+  private canjearInvitacionRefugio(d: DatosDemo, u: Usuario, e: Entrada) {
+    if (this.accesoRefugio(d, u).centro) fallo('Tu cuenta ya pertenece a un refugio.');
+    const codigo = requerido(e, 'codigo_refugio').toUpperCase();
+    const invitacion = d.refugio.invitaciones?.find(i => i.codigo === codigo && i.correo === u.correo.toLowerCase() && i.caduca_en > ahora());
+    const centro = d.refugio.centros?.find(c => c.id === invitacion?.centro_id);
+    if (!invitacion || !centro) fallo('La invitación no es válida para este correo o ha caducado.');
+    const { centro_id, permisos, todos, animal_ids } = invitacion;
+    d.refugio.cuidadores.push({ centro_id, usuario_id: u.id, permisos, todos, animal_ids });
+    d.refugio.invitaciones = d.refugio.invitaciones?.filter(i => i !== invitacion);
   }
 
   private animalRefugio(vista: VistaRefugio, id: string): AnimalRefugio {
@@ -360,7 +441,7 @@ export class ServicioDemoLocal {
   }
 
   private leerRefugio(d: DatosDemo, u: Usuario, p: string[], q: URLSearchParams): unknown {
-    const vista = this.accesoRefugio(d, u);
+    const { centro, ...vista } = this.accesoRefugio(d, u);
     if (!p[1]) return vista;
     if (p[1] === 'agenda') {
       const activos = new Map(vista.animales.filter(a => presenteEn(a)).map(a => [a.mascota.id, a]));
@@ -370,14 +451,21 @@ export class ServicioDemoLocal {
     }
     if (p[1] === 'cuidadores') {
       if (!vista.gestor) fallo('Solo la cuenta gestora puede gestionar cuidadores.', 403);
-      return d.refugio.cuidadores.flatMap(c => {
-        const usuario = d.cuentas.find(a => a.usuario.id === c.usuario_id)?.usuario;
+      return d.refugio.cuidadores.filter(c => c.centro_id === centro?.id).flatMap(c => {
+        const usuario = d.cuentas.find(a => a.usuario.id === c.usuario_id && a.usuario.espacio === 'refugio')?.usuario;
         return usuario ? [{ ...c, nombre: usuario.nombre, correo: usuario.correo }] : [];
       });
     }
     if (p[1] === 'animales') {
       const animal = this.animalRefugio(vista, p[2]);
       const m = animal.mascota;
+      if (!p[3]) return animal;
+      if (p[3] === 'contactos-emergencia') return [];
+      if (p[3] === 'salidas') {
+        const salida = animal.movimientos.find(m => m.tipo === 'salida' && m.id === Number(p[4]));
+        if (!salida) fallo('Documento de salida no encontrado.', 404);
+        return d.refugio.documentos?.find(r => r.mascota.id === m.id && r.salida.id === salida.id) ?? this.documentoSalida(d, m, salida);
+      }
       if (p[3] === 'historial') return d.historial.filter(r => r.mascota_id === m.id && !r['eliminado_en'])
         .sort((a, b) => (b.fecha ?? '').localeCompare(a.fecha ?? ''));
       if (p[3] === 'tratamientos') {
@@ -394,33 +482,45 @@ export class ServicioDemoLocal {
 
   private escribirRefugio(d: DatosDemo, u: Usuario, p: string[], metodo: string, e: Entrada): unknown {
     const vista = this.accesoRefugio(d, u);
+    if (p[1] === 'unirse' && !p[2] && metodo === 'POST') {
+      this.canjearInvitacionRefugio(d, u, e);
+      return {};
+    }
+    const centro = vista.centro;
+    if (!centro) fallo('Tu cuenta aún no pertenece a un refugio.', 403);
     const exigir = (permiso: PermisoRefugio) => {
       if (!vista.permisos.includes(permiso)) fallo('No tienes permiso para realizar este cambio.', 403);
     };
-    if (p[1] === 'cuidadores') {
+    if (p[1] === 'cuidadores' || p[1] === 'invitaciones') {
       if (!vista.gestor) fallo('Solo la cuenta gestora puede gestionar cuidadores.', 403);
-      const cuenta = metodo === 'POST'
-        ? d.cuentas.find(c => c.usuario.correo.toLowerCase() === texto(e['correo']).toLowerCase())
-        : d.cuentas.find(c => c.usuario.id === Number(p[2]));
-      if (!cuenta || cuenta.usuario.id === u.id) return fallo('Selecciona una cuenta local de cuidador válida.');
-      const actual = d.refugio.cuidadores.find(c => c.usuario_id === cuenta.usuario.id);
-      if (metodo === 'DELETE' && actual) {
-        d.refugio.cuidadores = d.refugio.cuidadores.filter(c => c !== actual);
+      if (p[1] === 'cuidadores') {
+        const actual = d.refugio.cuidadores.find(c => c.centro_id === centro.id && c.usuario_id === Number(p[2]));
+        if (!actual) fallo('No se encontró el acceso de este cuidador.', 404);
+        if (metodo === 'DELETE') {
+          vista.animales.forEach(a => this.desasignarTareas(d, u, actual.usuario_id, a.mascota.id));
+          d.refugio.cuidadores = d.refugio.cuidadores.filter(c => c !== actual);
+          return {};
+        }
+        if (metodo !== 'PATCH') fallo('Operación no disponible en la demostración.', 404);
+        const acceso = this.permisosInvitacion(vista, e);
+        if (!acceso.todos) for (const a of vista.animales) {
+          if (!acceso.animal_ids.includes(a.mascota.id)) this.desasignarTareas(d, u, actual.usuario_id, a.mascota.id);
+        }
+        Object.assign(actual, acceso);
         return {};
       }
-      if ((metodo === 'POST' && actual) || (metodo === 'PATCH' && !actual)) fallo('El acceso de este cuidador ha cambiado. Recarga la lista.');
-      if (metodo !== 'POST' && metodo !== 'PATCH') fallo('Operación no disponible en la demostración.', 404);
-      const ids = Array.isArray(e['animal_ids']) ? new Set(e['animal_ids'].map(Number)) : new Set<number>();
-      const permisos = Array.isArray(e['permisos']) ? e['permisos'] as unknown[] : [];
-      const todos = e['todos'] === true;
-      const acceso = {
-        usuario_id: cuenta.usuario.id, todos,
-        animal_ids: todos ? [] : d.refugio.animales.map(a => a.mascota.id).filter(id => ids.has(id)),
-        permisos: permisosRefugio.filter(p => permisos.includes(p.clave)).map(p => p.clave),
-      };
-      if (!todos && !acceso.animal_ids.length) fallo('Asigna al menos un animal o selecciona todo el centro.');
-      if (actual) Object.assign(actual, acceso); else d.refugio.cuidadores.push(acceso);
-      return {};
+      if (metodo !== 'POST' || p[2]) fallo('Operación no disponible en la demostración.', 404);
+      const correo = requerido(e, 'correo').toLowerCase();
+      const cuenta = d.cuentas.find(c => c.usuario.correo.toLowerCase() === correo)?.usuario;
+      if (cuenta ? cuenta.espacio !== 'refugio' || this.accesoRefugio(d, cuenta).centro : !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo)) {
+        fallo('Usa un correo válido que no pertenezca a una cuenta personal ni a otro equipo.');
+      }
+      const acceso = this.permisosInvitacion(vista, e);
+      const codigo = codigoDeUnUso();
+      const caduca_en = new Date(Date.now() + 24 * 3600000).toISOString();
+      d.refugio.invitaciones = (d.refugio.invitaciones ?? []).filter(i => i.caduca_en > ahora() && (i.centro_id !== centro.id || i.correo !== correo));
+      d.refugio.invitaciones.push({ ...acceso, centro_id: centro.id, correo, codigo, caduca_en });
+      return { codigo, caduca_en };
     }
     if (p[1] !== 'animales') return fallo('Operación no disponible en la demostración.', 404);
     const estado = (previo: AnimalRefugio['estado'] = 'ingreso') => {
@@ -430,12 +530,13 @@ export class ServicioDemoLocal {
     const movimiento = (tipo: 'entrada' | 'salida', ultimo?: string) => {
       const dia = fecha(requerido(e, 'fecha'));
       if (dia > fechaLocal() || (ultimo && dia < ultimo)) fallo('La fecha debe estar entre el último movimiento y hoy.');
-      return { id: d.siguienteId++, tipo, fecha: dia, procedencia_destino: requerido(e, 'procedencia_destino'), motivo: requerido(e, 'motivo'), autor: u.nombre };
+      return { id: d.siguienteId++, tipo, fecha: dia, procedencia_destino: requerido(e, 'procedencia_destino'), motivo: requerido(e, 'motivo'), autor: u.nombre, adopcion: tipo === 'salida' && e['adopcion'] === true };
     };
     if (!p[2] && metodo === 'POST') {
       exigir('movimientos');
-      const mascota = this.validarMascota(d, e, mascotaVacia(d.siguienteId++, 1));
-      const animal: AnimalRefugio = { mascota, estado: estado(), movimientos: [movimiento('entrada')] };
+      const base = { ...mascotaVacia(d.siguienteId++, centro.gestor_id), zona_horaria: u.zona_horaria };
+      const mascota = this.validarMascota(d, e, base);
+      const animal = { mascota, centro_id: centro.id, estado: estado(), movimientos: [movimiento('entrada')] };
       d.refugio.animales.push(animal);
       // Si la persona solo ve asignaciones, puede seguir atendiendo al animal que acaba de ingresar.
       const cuidador = d.refugio.cuidadores.find(c => c.usuario_id === u.id);
@@ -444,11 +545,18 @@ export class ServicioDemoLocal {
     }
     const animal = this.animalRefugio(vista, p[2]);
     const m = animal.mascota;
+    if (!p[3] && metodo === 'PATCH') {
+      exigir('ficha');
+      Object.assign(m, this.validarMascota(d, e, m));
+      return animal;
+    }
     if (p[3] === 'movimientos' && metodo === 'POST') {
       exigir('movimientos');
       const tipo = e['tipo'];
       if ((tipo !== 'entrada' && tipo !== 'salida') || tipo !== (presenteEn(animal) ? 'salida' : 'entrada')) return fallo('El animal ya tiene un movimiento de ese tipo.');
-      animal.movimientos.push(movimiento(tipo, animal.movimientos.at(-1)?.fecha));
+      const registro = movimiento(tipo, animal.movimientos.at(-1)?.fecha);
+      animal.movimientos.push(registro);
+      if (tipo === 'salida') (d.refugio.documentos ??= []).push(this.documentoSalida(d, m, registro));
       if (tipo === 'entrada') animal.estado = estado();
       return animal;
     }
@@ -476,6 +584,29 @@ export class ServicioDemoLocal {
       return this.escribirTratamiento(d, u, m, ruta, metodo, e);
     }
     return fallo('Operación no disponible en la demostración.', 404);
+  }
+
+  private documentoSalida(d: DatosDemo, m: MascotaApi, salida: MovimientoRefugio): DocumentoSalida {
+    const hasta = horaZona(sumarDias(salida.fecha, 1), '00:00', m.zona_horaria);
+    const historial = d.historial.filter(r => r.mascota_id === m.id && !r['eliminado_en'] && (!r.fecha || r.fecha <= salida.fecha))
+      .sort((a, b) => (b.fecha ?? '').localeCompare(a.fecha ?? ''));
+    const tratamientos = d.tratamientos.filter(t => t.mascota_id === m.id).flatMap(t => {
+      const versiones = t.versiones.filter(v => v.vigor_desde_en < hasta && v.fecha_inicio <= salida.fecha);
+      const version_actual = versiones.at(-1);
+      if (!version_actual) return [];
+      const { id, mascota_id, nombre, tipo, estado, creado_por_id, medicamento_id } = t;
+      return [{ id, mascota_id, nombre, tipo, estado, creado_por_id, medicamento_id, version_actual, versiones }];
+    });
+    return copiar({ mascota: { ...m, foto_url: null }, salida, historial, tratamientos });
+  }
+
+  private permisosInvitacion(vista: VistaRefugio, e: Entrada) {
+    const ids = new Set(Array.isArray(e['animal_ids']) ? e['animal_ids'].map(Number) : []);
+    const permisos = Array.isArray(e['permisos']) ? e['permisos'] : [];
+    const todos = e['todos'] === true;
+    const animal_ids = todos ? [] : vista.animales.map(a => a.mascota.id).filter(id => ids.has(id));
+    if (!todos && !animal_ids.length) fallo('Asigna al menos un animal o selecciona todo el centro.');
+    return { todos, animal_ids, permisos: permisosRefugio.filter(p => permisos.includes(p.clave)).map(p => p.clave) };
   }
 
   private estadisticas(d: DatosDemo, u: Usuario, q: URLSearchParams): DatosEstadisticas {
@@ -623,13 +754,18 @@ export class ServicioDemoLocal {
       this.auditar(d, u, m.id, 'tratamientos', t!.id, 'cerrar', null, t, e['motivo']); return t;
     }
     if (p[4] === 'dosis') {
+      const nueva = metodo === 'POST' && !p[5];
+      if (!nueva && !(metodo === 'PATCH' && p[5])) fallo('Operación no disponible en la demostración.', 404);
+      if (nueva && t!.estado !== 'en_curso') fallo('El tratamiento está cerrado.');
       const f = instante(requerido(e, 'fecha_hora_programada')); const version = Number(e['version_tratamiento_id']);
-      const dia = fechaZona(new Date(f), m.zona_horaria); const dosis = this.dosis(d, t!, new URLSearchParams({ desde: dia, hasta: dia })).find(a => a.fecha_hora_programada === f && a.version_tratamiento_id === version);
+      const pauta = t!.versiones.find(v => v.id === version);
+      if (!pauta) fallo('La dosis no pertenece a una pauta vigente.');
+      const dia = fechaZona(new Date(f), pauta.zona_horaria); const dosis = this.dosis(d, t!, new URLSearchParams({ desde: dia, hasta: dia })).find(a => a.fecha_hora_programada === f && a.version_tratamiento_id === version);
       if (!dosis || (dosis.cancelado && !dosis.resolucion)) fallo('La dosis no pertenece a una pauta vigente.');
       const anterior = d.resoluciones.find(r => r.tratamiento_id === t!.id && r.version_tratamiento_id === version && r.fecha_hora_programada === f);
       if (metodo === 'PATCH') {
         if (!anterior || anterior.id !== Number(p[5])) fallo('Resolución no encontrada.', 404);
-        if (u.id !== 1 && this.permiso(d, m, u) !== 'propietario' && anterior.registrado_por_id !== u.id) fallo('No tienes permiso para corregir esta dosis.', 403);
+        if (this.permiso(d, m, u) !== 'propietario' && anterior.registrado_por_id !== u.id) fallo('No tienes permiso para corregir esta dosis.', 403);
         requerido(e, 'motivo_correccion');
       }
       else if (anterior) fallo('La dosis ya está registrada.');
@@ -732,9 +868,10 @@ export class ServicioDemoLocal {
       for (const f of instantes) {
         if (f < v.vigor_desde_en) continue;
         const resolucion = resoluciones.get(`${v.id}:${f}`) ?? null;
-        const cancelado = !!v.vigor_hasta_en && f >= v.vigor_hasta_en;
-        if (cancelado && t.estado === 'en_curso' && !resolucion) continue;
-        resultado.push({ tratamiento_id: t.id, version_tratamiento_id: v.id, dosis_clave: `${t.id}:${v.id}:${f}`, fecha_hora_programada: f, estado: resolucion?.estado ?? (cancelado ? 'cancelada' : f < ahora() ? 'atrasada' : 'pendiente'), nombre: t.nombre, cantidad: v.cantidad, unidad: v.unidad, resolucion, cancelado });
+        const fueraDeVigencia = !!v.vigor_hasta_en && f >= v.vigor_hasta_en;
+        if (fueraDeVigencia && !resolucion) continue;
+        const cerrado = t.estado !== 'en_curso';
+        resultado.push({ tratamiento_id: t.id, version_tratamiento_id: v.id, dosis_clave: `${t.id}:${v.id}:${f}`, fecha_hora_programada: f, estado: resolucion?.estado ?? (cerrado ? 'sin_registrar_al_cierre' : f < ahora() ? 'atrasada' : 'pendiente'), nombre: t.nombre, cantidad: v.cantidad, unidad: v.unidad, resolucion, cancelado: fueraDeVigencia || (cerrado && !resolucion) });
       }
     }
     return resultado.sort((a, b) => a.fecha_hora_programada.localeCompare(b.fecha_hora_programada));
@@ -758,7 +895,7 @@ export class ServicioDemoLocal {
         eventos.push({ clave: `${r.clase}:${r.id}`, id: r.id, mascota_id: m.id, mascota_nombre: m.nombre, titulo: r.titulo, tipo: r.clase === 'vacunas' ? 'vacuna' : 'desparasitacion', fecha: f, instante: null, estado: f < fechaZona(new Date(), m.zona_horaria) ? 'atrasada' : 'pendiente', puede_editar: false, puede_resolver: permisos.includes('historial'), datos: r });
       }
       for (const t of d.tratamientos.filter(t => t.mascota_id === m.id)) {
-        if (!q.get('tipo') || q.get('tipo') === 'dosis') for (const dosis of this.dosis(d, t, consultaDosis)) eventos.push({ clave: dosis.dosis_clave, id: t.id, mascota_id: m.id, mascota_nombre: m.nombre, titulo: t.nombre, tipo: 'dosis', fecha: fechaZona(new Date(dosis.fecha_hora_programada), m.zona_horaria), instante: dosis.fecha_hora_programada, estado: dosis.estado, puede_editar: false, puede_resolver: permisos.includes('dosis') && !dosis.cancelado, datos: { ...dosis } });
+        if (!q.get('tipo') || q.get('tipo') === 'dosis') for (const dosis of this.dosis(d, t, consultaDosis)) eventos.push({ clave: dosis.dosis_clave, id: t.id, mascota_id: m.id, mascota_nombre: m.nombre, titulo: t.nombre, tipo: 'dosis', fecha: fechaZona(new Date(dosis.fecha_hora_programada), m.zona_horaria), instante: dosis.fecha_hora_programada, estado: dosis.estado, puede_editar: false, puede_resolver: permisos.includes('dosis') && !dosis.cancelado && !dosis.resolucion, datos: { ...dosis } });
         const resumen = this.resumenStock(t, m);
         if (resumen?.fecha_aviso) eventos.push({ clave: `stock:${t.id}`, id: t.id, mascota_id: m.id, mascota_nombre: m.nombre, titulo: t.nombre, tipo: 'reposicion_stock', fecha: resumen.fecha_aviso, instante: null, estado: resumen.alerta ? 'atrasada' : 'pendiente', puede_editar: false, puede_resolver: permisos.includes('tratamientos'), datos: { ...resumen } });
       }
@@ -768,14 +905,15 @@ export class ServicioDemoLocal {
   }
 
   exportarDatos(): string {
-    const d = this.leer(); const u = this.usuario(d); const ids = d.mascotas.filter(m => this.permiso(d, m, u)).map(m => m.id);
+    const d = this.leer(); const u = this.usuario(d); const ids = u.espacio === 'refugio' ? [] : d.mascotas.filter(m => (!m.eliminado_en || m.propietario_id === u.id) && this.permiso(d, m, u)).map(m => m.id);
     const refugio = this.accesoRefugio(d, u).animales;
     const idsRefugio = new Set(refugio.map(a => a.mascota.id));
     const tratamientosRefugio = d.tratamientos.filter(t => idsRefugio.has(t.mascota_id));
     const idsTratamientosRefugio = new Set(tratamientosRefugio.map(t => t.id));
-    return JSON.stringify({ formato: 'petcare-demo-exportacion', version: 1, exportado_en: ahora(), usuario: u, mascotas: d.mascotas.filter(m => ids.includes(m.id)), historial: d.historial.filter(r => ids.includes(r.mascota_id)), tratamientos: d.tratamientos.filter(t => ids.includes(t.mascota_id)), agenda: d.agenda.filter(a => ids.includes(a.mascota_id)), resoluciones: d.resoluciones.filter(r => d.tratamientos.some(t => t.id === r.tratamiento_id && ids.includes(t.mascota_id))), auditoria: d.auditoria.filter(a => d.mascotas.some(m => m.id === a.mascota_id && this.permiso(d, m, u) === 'propietario')),
-      refugio: { animales: refugio, historial: d.historial.filter(r => idsRefugio.has(r.mascota_id)), tratamientos: tratamientosRefugio, agenda: d.agenda.filter(e => idsRefugio.has(e.mascota_id)), resoluciones: d.resoluciones.filter(r => idsTratamientosRefugio.has(r.tratamiento_id)) },
-    }, null, 2);
+    const datos = u.espacio === 'refugio'
+      ? { refugio: { animales: refugio, historial: d.historial.filter(r => idsRefugio.has(r.mascota_id)), tratamientos: tratamientosRefugio, agenda: d.agenda.filter(e => idsRefugio.has(e.mascota_id)), resoluciones: d.resoluciones.filter(r => idsTratamientosRefugio.has(r.tratamiento_id)), documentos: (d.refugio.documentos ?? []).filter(r => idsRefugio.has(r.mascota.id)) } }
+      : { mascotas: d.mascotas.filter(m => ids.includes(m.id)), historial: d.historial.filter(r => ids.includes(r.mascota_id)), tratamientos: d.tratamientos.filter(t => ids.includes(t.mascota_id)), agenda: d.agenda.filter(a => ids.includes(a.mascota_id)), resoluciones: d.resoluciones.filter(r => d.tratamientos.some(t => t.id === r.tratamiento_id && ids.includes(t.mascota_id))), auditoria: d.auditoria.filter(a => ids.includes(a.mascota_id) && d.mascotas.some(m => m.id === a.mascota_id && this.permiso(d, m, u) === 'propietario')) };
+    return JSON.stringify({ formato: 'petcare-demo-exportacion', version: 1, exportado_en: ahora(), usuario: this.presentarUsuario(u), ...datos }, null, 2);
   }
   restablecer(): void {
     if (this.usuario(this.leer()).id !== 1) fallo('Solo la cuenta gestora puede restablecer la demostración.', 403);

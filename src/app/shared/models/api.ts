@@ -1,7 +1,8 @@
 import type { PermisoMascota } from './permisos';
 import type { Medicamento, ResumenStock, StockTratamiento } from './catalogos';
 
-export interface Usuario { id: number; nombre: string; correo: string; zona_horaria: string; telefono_emergencia?: string | null; }
+export type Espacio = 'personal' | 'refugio';
+export interface Usuario { id: number; nombre: string; correo: string; zona_horaria: string; telefono_emergencia?: string | null; espacio?: Espacio; }
 export interface Especie { id: number; nombre: string; codigo: string; }
 export type Permiso = 'propietario' | 'ayudante';
 export interface MascotaApi {

@@ -1200,7 +1200,6 @@ textarea:focus-visible, summary:focus-visible, main:focus-visible { outline: 3px
 .refugio-pestanas { margin-block: 16px; }
 .refugio-lista .actividad { gap: 12px; }
 .refugio-asignaciones { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; max-height: 220px; overflow: auto; padding: 8px; }
-.accion-tarjeta-emergencia { padding: 0 16px 16px; }
 .tarjeta-mascota > a:first-child { display: block; }
 body:has(.emergencia-presentacion) :is(.barra,.cabecera,footer,.salto) { display: none; }
 body:has(.emergencia-presentacion) .zona-principal { margin-left: 0; }
@@ -1214,6 +1213,7 @@ body:has(.emergencia-presentacion) .zona-principal { margin-left: 0; }
   .impresion-clinica h1 { font-size: 21pt; margin-bottom: 5mm; }
   .impresion-clinica h2 { font-size: 12pt; margin: 3mm 0 1mm; break-after: avoid; }
   .impresion-clinica p { color: inherit; margin: 0 0 1mm; break-inside: avoid; }
+  .documento-salida { background: white; border: 0; box-shadow: none; padding: 0; }
 }
 
 @media (prefers-reduced-motion: no-preference) {

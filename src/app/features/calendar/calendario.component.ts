@@ -9,6 +9,7 @@ import { Colaborador, DatosFormulario, Evento, fechaLocal, formularioDe, instant
 import { TraducirPipe } from '../../shared/pipes/traducir.pipe';
 import { FechaLocalizadaPipe } from '../../shared/pipes/fecha-localizada.pipe';
 import { sumarDias } from '../../shared/models/estadisticas';
+import { ServicioIdioma } from '../../core/services/servicio-idioma';
 @Component({imports:[FormsModule,FormularioCamposComponent,EstadoPaginaComponent,TraducirPipe,FechaLocalizadaPipe],template:`
   <div class="titulo-pagina"><div><h1>{{ 'Calendario de cuidados' | traducir }}</h1><p>{{ 'Una agenda compartida para no perder de vista lo que viene.' | traducir }}</p></div>@if(tienePropiedad()){<div class="pestanas"><button class="boton" (click)="nuevo('citas')">{{ 'Nueva cita' | traducir }}</button><button class="boton primario" (click)="nuevo('tareas')">{{ 'Nueva tarea' | traducir }}</button></div>}</div><app-estado [error]="error()" [aviso]="aviso()" [ocupado]="ocupado()" />
   <div class="filtros filtros-calendario"><label>{{ 'Mascota' | traducir }}<select [(ngModel)]="mascotaId" (ngModelChange)="consultar()"><option [ngValue]="0">{{ 'Todas las mascotas' | traducir }}</option>@for(m of app.mascotas();track m.id){<option [ngValue]="m.id">{{ m.nombre }}</option>}</select></label><label>{{ 'Tipo de cuidado' | traducir }}<select [(ngModel)]="tipo" (ngModelChange)="consultar()"><option value="">{{ 'Todos los cuidados' | traducir }}</option>@for(t of tipos;track t){<option [value]="t">{{ t | traducir }}</option>}</select></label><label>{{ 'Desde' | traducir }}<input type="date" [(ngModel)]="desde"></label><label>{{ 'Hasta' | traducir }}<input type="date" [(ngModel)]="hasta"></label><button class="boton" [disabled]="ocupado()" (click)="consultar()">{{ 'Consultar' | traducir }}</button></div>
@@ -18,16 +19,31 @@ import { sumarDias } from '../../shared/models/estadisticas';
   @if(editando()){<section class="panel bloque"><h2>{{ (registroId?'Editar evento':tipoFormulario==='citas'?'Nueva cita':'Nueva tarea') | traducir }}</h2><app-formulario [campos]="campos" [valores]="valores" [ocupado]="ocupado()" (cambioCampo)="cambiarCampo($event.clave, $event.valor)" (guardar)="guardar($event)" (cancelar)="editando.set(false)" /></section>}
   @if(resolviendo()){<section class="panel confirmacion"><h2>{{ 'Resolver evento' | traducir }} · {{ resolviendo()!.titulo }}</h2><app-formulario [campos]="camposResolucion" [valores]="valoresResolucion" [ocupado]="ocupado()" (guardar)="guardarResolucion($event)" (cancelar)="resolviendo.set(null)" /></section>}
   @if(borrando()){<section class="panel confirmacion"><h2>{{ 'Eliminar evento' | traducir }}</h2><app-formulario [campos]="campoMotivo" [valores]="valoresVacios" [ocupado]="ocupado()" etiquetaGuardar="Eliminar" (guardar)="eliminar($event)" (cancelar)="borrando.set(null)" /></section>}
-  <section class="panel bloque">@for(e of visibles();track e.clave){<article class="actividad"><div class="actividad-texto"><span class="insignia">{{ e.tipo | traducir }}</span><strong>{{ e.titulo }} · {{ e.mascota_nombre }}</strong><small>@if(e.instante){ {{ e.instante | fechaLocalizada:'medium' }} }@else{ {{ e.fecha }} } · {{ e.estado | traducir }}</small>@if(e.datos['responsable_nombre']){<small>{{ 'Responsable' | traducir }}: {{ e.datos['responsable_nombre'] }}</small>}</div><div class="pestanas">@if(e.puede_editar&&esPendiente(e)){<button class="boton pequeno" (click)="editar(e)">{{ 'Editar' | traducir }}</button>}@if(e.puede_resolver&&(esPendiente(e)||e.estado==='pendiente_confirmacion')){<button class="boton pequeno primario" (click)="resolver(e)">{{ (e.estado==='pendiente_confirmacion'?'Revisar tarea':e.tipo==='reposicion_stock'?'Reponer stock':e.tipo==='tarea'&&!e.puede_editar?'Marcar como realizada':'Registrar') | traducir }}</button>}@if(e.puede_editar){<button class="boton pequeno peligro" (click)="borrando.set(e)">{{ 'Eliminar' | traducir }}</button>}</div></article>}@empty{<p class="vacio">{{ 'No hay eventos para este filtro.' | traducir }}</p>}</section>
+  <section class="panel bloque">
+    @for(e of visibles();track e.clave){
+      <article class="actividad">
+        <div class="actividad-texto"><span class="insignia">{{ e.tipo | traducir }}</span><strong>{{ e.titulo }} · {{ e.mascota_nombre }}</strong>
+          <small>@if(e.instante){ {{ e.instante | fechaLocalizada:'medium' }} }@else{ {{ e.fecha }} } · {{ e.estado | traducir }}</small>
+          @if(e.datos['responsable_nombre'] || (e.tipo==='tarea' && (esPendiente(e) || e.estado==='pendiente_confirmacion'))){<small>{{ 'Responsable' | traducir }}: {{ e.datos['responsable_nombre'] || ('Sin asignar' | traducir) }}</small>}
+        </div>
+        <div class="pestanas">
+          @if(e.puede_editar&&esPendiente(e)){<button class="boton pequeno" (click)="editar(e)">{{ 'Editar' | traducir }}</button>}
+          @if(e.puede_resolver&&(esPendiente(e)||e.estado==='pendiente_confirmacion')){<button class="boton pequeno primario" (click)="resolver(e)">{{ (e.estado==='pendiente_confirmacion'?'Revisar tarea':e.tipo==='reposicion_stock'?'Reponer stock':e.tipo==='tarea'&&!e.puede_editar?'Marcar como realizada':'Registrar') | traducir }}</button>}
+          @if(e.puede_editar){<button class="boton pequeno peligro" (click)="borrando.set(e)">{{ 'Eliminar' | traducir }}</button>}
+        </div>
+      </article>
+    }@empty{<p class="vacio">{{ 'No hay eventos para este filtro.' | traducir }}</p>}
+  </section>
 `})
 export class CalendarioComponent extends PaginaApi implements OnInit{
   private readonly ruta=inject(ActivatedRoute);
+  private readonly idioma=inject(ServicioIdioma);
   readonly eventos=signal<Evento[]>([]);readonly limitado=signal(false);readonly vista=signal('agenda');readonly diaSeleccionado=signal('');readonly visibles=computed(()=>this.eventos().filter(e=>!this.diaSeleccionado()||e.fecha===this.diaSeleccionado()));readonly editando=signal(false);readonly resolviendo=signal<Evento|null>(null);readonly borrando=signal<Evento|null>(null);
   mascotaId=0;tipo='';desde=fechaLocal();hasta=sumarDias(fechaLocal(),30);incluirAtrasados=true;mes=new Date();readonly tipos=['cita','tarea','vacuna','desparasitacion','dosis','reposicion_stock'];readonly semana=['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'];
   private rangoAgenda=[this.desde,this.hasta];
   tipoFormulario='citas';registroId=0;mascotaFormulario=0;campos:Campo[]=[];valores:DatosFormulario={};camposResolucion:Campo[]=[];valoresResolucion:DatosFormulario={};readonly valoresVacios={};readonly campoMotivo:Campo[]=[{clave:'motivo',etiqueta:'Motivo',tipo:'textarea',requerido:true,max:1000}];
   ngOnInit(){const id=Number(this.ruta.snapshot.queryParamMap.get('mascota'));this.mascotaId=this.app.mascotas().some(m=>m.id===id)?id:0;this.consultar();}
-  exportar(){descargarAgenda(this.visibles());}
+  exportar(){descargarAgenda(this.visibles(), texto=>this.idioma.traducir(texto));}
   consultar(){void this.ejecutar(()=>this.cargar());}
   async cargar(){if(!this.desde||!this.hasta||this.desde>this.hasta){this.eventos.set([]);this.error.set('Selecciona un intervalo de fechas válido.');return;}if(!this.app.conectado()){this.eventos.set([]);return;}const q=new URLSearchParams({desde:this.desde,hasta:this.hasta,incluir_atrasados:this.incluirAtrasados?'1':'0'});if(this.mascotaId)q.set('mascota_id',String(this.mascotaId));if(this.tipo)q.set('tipo',this.tipo);const r=await this.api.get<{eventos:Evento[];limitado:boolean}>('calendario?'+q);this.eventos.set(r.eventos);this.limitado.set(r.limitado);}
   verMes(){if(this.vista()==='mes')return;this.rangoAgenda=[this.desde,this.hasta];this.vista.set('mes');this.mes=new Date((this.desde||fechaLocal())+'T12:00:00');this.rangoMes();}
