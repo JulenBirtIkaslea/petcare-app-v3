@@ -43,7 +43,7 @@ export class AyudaComponent {
     return this.app.espacio() === 'refugio' ? this.preguntasComunes : [
       ...this.preguntasComunes,
       { titulo: '¿Qué puede hacer cada persona?', texto: 'Los propietarios deciden qué puede hacer cada colaborador en cada mascota.' },
-      { titulo: '¿Cómo elimino una mascota?', texto: 'Abre su ficha y confirma con tu contraseña. Si hay otros propietarios, solo pierdes tu acceso; si eres el último, puedes recuperarla en Mis mascotas → Papelera durante 30 días.' },
+      { titulo: '¿Cómo elimino una mascota?', texto: 'Abre su ficha y confirma con tu contraseña. Podrás recuperarla en Mis mascotas → Papelera durante 30 días.' },
     ];
   }
 }

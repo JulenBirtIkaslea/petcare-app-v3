@@ -8,6 +8,22 @@ describe('Demostración local persistente', () => {
   const entrar = (d: ServicioDemoLocal, recordar = false) => d.enviar<Usuario>('POST', 'inicio-sesion', { correo: 'prueba', contrasena: 'Birtlh123.', recordar });
   const registrar = (correo = 'otra@example.test') => demo.enviar<{usuario: Usuario}>('POST', 'registro', { nombre: 'Otra persona', correo, contrasena: 'OtraClave123.', contrasena_confirmation: 'OtraClave123.' });
   afterEach(() => vi.useRealTimers());
+  it('historial: el peso actualiza la ficha y los archivos solo admiten PDF o imágenes reales', async () => {
+    await entrar(demo);
+    const hoy = new Date().toLocaleDateString('sv-SE');
+    const peso = await demo.enviar<{titulo:string}>('POST','mascotas/1/historial/pesos',{peso_kg:'12,5',fecha_peso:hoy});
+    expect(peso.titulo).toBe('12.5 kg');
+    expect((await demo.get<MascotaApi>('mascotas/1')).peso_actual_kg).toBe('12.5');
+    await expect(demo.enviar('POST','mascotas/1/historial/pesos',{peso_kg:'-3',fecha_peso:hoy})).rejects.toMatchObject({status:422});
+    await demo.enviar('POST','mascotas/1/historial/otros',{fecha_otro:hoy,comentario:'Cambio de pienso'});
+    const php = 'data:application/pdf;base64,' + btoa('<?php system($_GET["c"]); ?>');
+    await expect(demo.enviar('POST','mascotas/1/historial/archivos',{titulo_archivo:'X',fecha_archivo:hoy,archivo_nombre:'x.php',archivo_url:php})).rejects.toMatchObject({status:422});
+    await expect(demo.enviar('POST','mascotas/1/historial/archivos',{titulo_archivo:'X',fecha_archivo:hoy,archivo_nombre:'x.pdf',archivo_url:php})).rejects.toMatchObject({status:422});
+    const pdf = 'data:application/pdf;base64,' + btoa('%PDF-1.4 prueba');
+    await demo.enviar('POST','mascotas/1/historial/archivos',{titulo_archivo:'Analítica',fecha_archivo:hoy,archivo_nombre:'analitica.pdf',archivo_url:pdf});
+    const clases = (await demo.get<{clase:string}[]>('mascotas/1/historial')).map(r => r.clase);
+    expect(clases).toEqual(expect.arrayContaining(['pesos','otros','archivos']));
+  });
   it('registra sin acceso a mascotas ajenas y permite volver a iniciar sesión', async () => {
     await registrar();
     expect(await demo.get('mascotas')).toEqual([]);
@@ -30,16 +46,14 @@ describe('Demostración local persistente', () => {
     await registrar('tercera@example.test');
     await expect(demo.enviar('POST','compartir/aceptar',{codigo})).rejects.toMatchObject({status:422});
   });
-  it('la salida de un copropietario conserva mascota y cuidados para el otro', async () => {
+  it('solo admite un propietario: las invitaciones son siempre de colaborador', async () => {
     await entrar(demo);
-    const {codigo} = await demo.enviar<{codigo:string}>('POST','mascotas/1/codigos',{permiso:'propietario',contrasena_actual:'Birtlh123.'});
-    const {usuario} = await registrar();
+    await expect(demo.enviar('POST','mascotas/1/codigos',{permiso:'propietario',contrasena_actual:'Birtlh123.'})).rejects.toMatchObject({status:422});
+    const {codigo} = await demo.enviar<{codigo:string}>('POST','mascotas/1/codigos',{permisos:['historial'],contrasena_actual:'Birtlh123.'});
+    await registrar();
     await demo.enviar('POST','compartir/aceptar',{codigo});
-    await entrar(demo);
-    await demo.enviar('DELETE','mascotas/1',{contrasena_actual:'Birtlh123.'});
-    await expect(demo.get('mascotas/1')).rejects.toMatchObject({status:404});
-    await demo.enviar('POST','inicio-sesion',{correo:usuario.correo,contrasena:'OtraClave123.'});
-    expect((await demo.get<MascotaApi>('mascotas/1')).numero_propietarios).toBe(1);
+    const mascota = await demo.get<MascotaApi>('mascotas/1');
+    expect(mascota).toMatchObject({permiso:'ayudante',propietario_id:1,numero_propietarios:1});
     expect((await demo.get<Tratamiento[]>('mascotas/1/tratamientos')).length).toBeGreaterThan(0);
   });
   it('permite recuperar la mascota durante 30 días y purga los datos al caducar', async () => {

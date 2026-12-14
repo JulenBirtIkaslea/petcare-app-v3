@@ -43,7 +43,7 @@ export function ampliarEjemplos(d: DatosDemo): boolean {
     d.historial.push({id:id(),mascota_id:m.id,clase,titulo,fecha,autor:nombreGestor,creado_por_id:m.propietario_id,puede_editar:true,...datos});
   }
   function consulta(m:MascotaApi,n:number,titulo:string,diagnostico:string){
-    historial(m,'consultas',titulo,n,{fecha_consulta:dia(n),motivo:titulo,diagnostico,clinica_veterinario:'Clínica veterinaria de ejemplo'});
+    historial(m,'consultas',titulo,n,{fecha_consulta:dia(n),motivo:titulo,observaciones:diagnostico,clinica_veterinario:'Clínica veterinaria de ejemplo'});
   }
   function cita(m:MascotaApi,n:number,titulo:string,estado='programada'){
     d.agenda.push({id:id(),mascota_id:m.id,tipo:'citas',titulo,estado,fecha_hora_inicio:hora(n,'12:00'),lugar:'Clínica veterinaria de ejemplo'});

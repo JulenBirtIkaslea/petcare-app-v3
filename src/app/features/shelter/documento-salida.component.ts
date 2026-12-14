@@ -9,6 +9,7 @@ import { TraducirPipe } from '../../shared/pipes/traducir.pipe';
 const clasesHistorial: Partial<Record<string, string>> = {
   consultas: 'Consultas', alergias: 'Alergias',
   vacunas: 'Vacunas', desparasitaciones: 'Desparasitaciones',
+  pesos: 'Peso', archivos: 'Archivos', otros: 'Otros',
 };
 
 @Component({
@@ -40,8 +41,7 @@ const clasesHistorial: Partial<Record<string, string>> = {
         @for(r of d.historial; track r.id){
           <p><strong>{{ (clases[r.clase] ?? r.clase) | traducir }} · {{ r.titulo }}</strong>
             @if(r.fecha){ · {{ r.fecha | fechaLocalizada:'mediumDate' }} }
-            @if(r['diagnostico']){<br>{{ 'Diagnóstico' | traducir }}: {{ r['diagnostico'] }}}
-            @if(r['recomendaciones']){<br>{{ 'Recomendaciones' | traducir }}: {{ r['recomendaciones'] }}}
+            @if(r.clase === 'otros' && r['comentario'] !== r.titulo){<br>{{ r['comentario'] }}}
             @if(r['observaciones']){<br>{{ 'Observaciones' | traducir }}: {{ r['observaciones'] }}}
           </p>
         } @empty { <p>{{ 'Sin registrar' | traducir }}</p> }

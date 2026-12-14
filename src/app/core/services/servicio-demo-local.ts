@@ -7,6 +7,7 @@ import { AnimalRefugio, DocumentoSalida, MovimientoRefugio, PermisoRefugio, Vist
 import { ActividadSanitaria, DatosEstadisticas, sumarDias } from '../../shared/models/estadisticas';
 import { cantidadStock, formatosMedicamento, ResumenStock } from '../../shared/models/catalogos';
 import { ampliarEjemplos } from './demo-local-ejemplos';
+import { cabeceraDataUrl, validarArchivo } from '../../shared/models/archivos';
 
 type Entrada = Record<string, unknown>;
 const DATOS = 'petcare.demo.v1';
@@ -95,9 +96,11 @@ export class ServicioDemoLocal {
       const preparado = prepararRefugio(d);
       catalogosDemo(preparado);
       const migrado = separarRefugioDemo(preparado);
+      const copropietarios = preparado.colaboradores.filter(c => c.permiso === 'propietario');
+      for (const c of copropietarios) { c.permiso = 'ayudante'; c.permisos = permisosMascota.map(p => p.clave); }
       const vencidas = preparado.mascotas.filter(caducada);
       vencidas.forEach(m => this.purgarMascota(preparado, m.id));
-      if (migrado || vencidas.length) this.guardar(preparado);
+      if (migrado || vencidas.length || copropietarios.length) this.guardar(preparado);
       return preparado;
     } catch { return fallo('Los datos locales no se pueden leer. Restablece la demostración desde Mi cuenta o borra los datos del sitio.'); }
   }
@@ -267,9 +270,15 @@ export class ServicioDemoLocal {
         if (u.id === 1 || u.id === refugioDemoId) fallo('La cuenta gestora de la demostración no se puede eliminar.');
         const centro = d.refugio.centros?.find(c => c.gestor_id === u.id);
         if (centro) {
-          if (d.refugio.animales.some(a => a.centro_id === centro.id) || d.refugio.cuidadores.some(c => c.centro_id === centro.id)) {
-            fallo('No se puede eliminar la cuenta gestora mientras el refugio tenga animales o cuidadores.');
+          const delCentro = d.refugio.animales.filter(a => a.centro_id === centro.id);
+          if (delCentro.some(a => presenteEn(a))) {
+            fallo('Registra primero la salida de todos los animales del refugio.');
           }
+          const ids = new Set(delCentro.map(a => a.mascota.id));
+          ids.forEach(id => this.purgarMascota(d, id));
+          d.refugio.animales = d.refugio.animales.filter(a => !ids.has(a.mascota.id));
+          d.refugio.documentos = d.refugio.documentos?.filter(doc => !ids.has(doc.mascota.id));
+          d.refugio.cuidadores = d.refugio.cuidadores.filter(c => c.centro_id !== centro.id);
           d.refugio.centros = d.refugio.centros?.filter(c => c.id !== centro.id);
           d.refugio.invitaciones = d.refugio.invitaciones?.filter(i => i.centro_id !== centro.id);
         }
@@ -346,7 +355,7 @@ export class ServicioDemoLocal {
       else if (p[2] === 'codigos') {
         if (metodo === 'DELETE') { const c = d.codigos.find(c => c.id === Number(p[3]) && c.mascota_id === m.id); if (!c) fallo('Código no encontrado.', 404); c.cancelado_en = ahora(); }
         else {
-          await this.confirmar(d, u, entrada); const permiso = entrada['permiso']; if (permiso !== 'propietario' && permiso !== 'ayudante') fallo('Permiso no válido.');
+          await this.confirmar(d, u, entrada); const permiso = entrada['permiso'] ?? 'ayudante'; if (permiso !== 'ayudante') fallo('Solo puede haber un propietario por mascota. Invita a la persona como colaboradora.');
           const codigo = codigoDeUnUso();
           d.codigos.push({ id: d.siguienteId++, mascota_id: m.id, codigo, permiso, permisos: permiso === 'ayudante' ? permisosElegidos(entrada['permisos']) : [], creado_por_id: u.id, caduca_en: new Date(Date.now() + 20 * 60000).toISOString(), usado_en: null, cancelado_en: null }); resultado = { codigo };
         }
@@ -389,17 +398,9 @@ export class ServicioDemoLocal {
     const previo = principal ? 'propietario' : c?.permiso;
     if (!previo) fallo('No se encontró el vínculo con esta mascota.', 404);
     if (id === actor.id && (metodo !== 'DELETE' || previo !== 'ayudante')) fallo('Usa la ficha para salir como propietario.', 403);
+    if (principal) fallo('El acceso del propietario no se puede cambiar ni retirar.', 403);
     const nuevo = metodo === 'DELETE' ? null : (e['permiso'] ?? previo);
-    if (metodo !== 'DELETE' && (metodo !== 'PATCH' || (nuevo !== 'ayudante' && nuevo !== 'propietario'))) fallo('Permiso no válido.');
-    if (previo !== nuevo && (previo === 'propietario' || nuevo === 'propietario')) await this.confirmar(d, actor, e);
-    if (principal && nuevo !== 'propietario') {
-      m.propietario_id = actor.id;
-      d.colaboradores = d.colaboradores.filter(a => !(a.mascota_id === m.id && a.usuario_id === actor.id));
-      if (nuevo === 'ayudante') {
-        c = { mascota_id: m.id, usuario_id: id, nombre: d.cuentas.find(a => a.usuario.id === id)?.usuario.nombre ?? '', permiso: 'ayudante' };
-        d.colaboradores.push(c);
-      }
-    }
+    if (metodo !== 'DELETE' && (metodo !== 'PATCH' || nuevo !== 'ayudante')) fallo('Solo puede haber un propietario por mascota.');
     if (nuevo === null) {
       d.colaboradores = d.colaboradores.filter(a => a !== c);
       this.desasignarTareas(d, actor, id, m.id);
@@ -557,6 +558,18 @@ export class ServicioDemoLocal {
       const registro = movimiento(tipo, animal.movimientos.at(-1)?.fecha);
       animal.movimientos.push(registro);
       if (tipo === 'salida') (d.refugio.documentos ??= []).push(this.documentoSalida(d, m, registro));
+      if (tipo === 'salida' && e['cerrar_cuidados'] === true) {
+        const cierre = ahora();
+        for (const t of d.tratamientos.filter(t => t.mascota_id === m.id && t.estado === 'en_curso')) {
+          t.estado = 'finalizado'; t.version_actual.vigor_hasta_en = cierre;
+          t.versiones.find(v => v.id === t.version_actual.id)!.vigor_hasta_en = cierre;
+          this.auditar(d, u, m.id, 'tratamientos', t.id, 'cerrar', null, t, 'Salida del refugio');
+        }
+        for (const a of d.agenda.filter(a => a.mascota_id === m.id && !a['eliminado_en'] && abiertos.includes(a.estado))) {
+          a.estado = 'cancelada'; a['cancelado_en'] = cierre; a['resuelto_en'] = cierre;
+          this.auditar(d, u, m.id, a.tipo, a.id, 'resolver', null, a, 'Salida del refugio');
+        }
+      }
       if (tipo === 'entrada') animal.estado = estado();
       return animal;
     }
@@ -670,7 +683,7 @@ export class ServicioDemoLocal {
   }
 
   private escribirHistorial(d: DatosDemo, u: Usuario, m: MascotaApi, p: string[], metodo: string, e: Entrada): RegistroSanitario | object {
-    const metadatos: Record<string, [string, string]> = { consultas: ['fecha_consulta', 'motivo'], vacunas: ['fecha_administracion', 'nombre'], desparasitaciones: ['fecha_aplicacion', 'producto'], alergias: ['fecha_deteccion', 'alergeno'] };
+    const metadatos: Record<string, [string, string]> = { consultas: ['fecha_consulta', 'motivo'], vacunas: ['fecha_administracion', 'nombre'], desparasitaciones: ['fecha_aplicacion', 'producto'], alergias: ['fecha_deteccion', 'alergeno'], pesos: ['fecha_peso', 'peso_kg'], otros: ['fecha_otro', 'comentario'], archivos: ['fecha_archivo', 'titulo_archivo'] };
     const meta = metadatos[p[3]]; if (!meta) fallo('Tipo de historial no válido.');
     const previo = p[4] ? d.historial.find(r => r.id === Number(p[4]) && r.mascota_id === m.id && r.clase === p[3] && !r['eliminado_en']) : undefined;
     if (p[4] && !previo) fallo('Registro no encontrado.', 404);
@@ -679,13 +692,27 @@ export class ServicioDemoLocal {
       requerido(e, 'motivo_correccion'); previo!['eliminado_en'] = ahora(); this.auditar(d, u, m.id, p[3], previo!.id, 'eliminar', anterior, previo, e['motivo_correccion']); return {};
     }
     if (metodo === 'PATCH') requerido(e, 'motivo_correccion');
-    const titulo = requerido(e, meta[1]); const f = e[meta[0]] ? fecha(e[meta[0]]) : null;
+    let titulo = requerido(e, meta[1]);
+    if (p[3] === 'pesos') { const kg = Number(titulo.replace(',', '.')); if (!Number.isFinite(kg) || kg <= 0 || kg > 200) fallo('Introduce un peso válido en kg.'); e['peso_kg'] = kg; titulo = `${kg} kg`; }
+    if (p[3] === 'otros' && titulo.length > 80) titulo = `${titulo.slice(0, 80)}…`;
+    if (p[3] === 'archivos') {
+      const url = texto(e['archivo_url']), nombre = texto(e['archivo_nombre']);
+      if (!url.startsWith('data:') || !nombre) fallo('Adjunta un archivo.');
+      const valido = validarArchivo(nombre, Math.floor((url.length - url.indexOf(',') - 1) * 3 / 4), cabeceraDataUrl(url));
+      if ('error' in valido) fallo(valido.error);
+      e['archivo_tipo'] = valido.mime; e['archivo_url'] = `data:${valido.mime};base64,${url.slice(url.indexOf(',') + 1)}`;
+    }
+    const f = e[meta[0]] ? fecha(e[meta[0]]) : null;
     if (p[3] !== 'alergias' && !f) fallo('La fecha es obligatoria.'); if (f && f > fechaZona(new Date(), m.zona_horaria)) fallo('Un registro realizado no puede tener fecha futura.');
     const proxima = e['proxima_dosis_fecha'] || e['proxima_aplicacion_fecha']; if (proxima && fecha(proxima) <= (f ?? '')) fallo('La próxima administración debe ser posterior.');
     if (p[5] === 'siguiente') { if (!['vacunas', 'desparasitaciones'].includes(p[3]) || previo!.prevision_atendida_en) fallo('Esta previsión ya está atendida o no admite administraciones.'); previo!.prevision_atendida_en = ahora(); }
     const r: RegistroSanitario = { ...e, id: metodo === 'PATCH' ? previo!.id : d.siguienteId++, mascota_id: m.id, clase: p[3], titulo, fecha: f, creado_por_id: previo?.creado_por_id ?? u.id, autor: previo?.autor ?? u.nombre, puede_editar: true, prevision_atendida_en: metodo === 'PATCH' ? previo?.prevision_atendida_en : null };
     delete r['contrasena_actual']; delete r['motivo_correccion']; delete r['eliminado_en'];
     if (metodo === 'PATCH') Object.assign(previo!, r); else d.historial.push(r);
+    if (p[3] === 'pesos') {
+      const ultimo = d.historial.filter(x => x.mascota_id === m.id && x.clase === 'pesos' && !x['eliminado_en']).sort((a, b) => (b.fecha ?? '').localeCompare(a.fecha ?? '') || b.id - a.id)[0];
+      if (ultimo === r) m.peso_actual_kg = String(r['peso_kg']);
+    }
     this.auditar(d, u, m.id, p[3], r.id, metodo === 'PATCH' ? 'corregir' : 'crear', anterior, r, e['motivo_correccion']); return r;
   }
 
@@ -723,7 +750,7 @@ export class ServicioDemoLocal {
       if (a && !pendientes.includes(a.estado)) fallo('No se puede editar un evento resuelto o pendiente de confirmación.');
       const campo = tipo === 'citas' ? 'fecha_hora_inicio' : 'fecha_hora_programada'; const f = instante(requerido(e, campo));
       const responsable = Number(e['responsable_id']) || null;
-      if (responsable && responsable !== m.propietario_id && !d.colaboradores.some(c => c.mascota_id === m.id && c.usuario_id === responsable)) fallo('La persona asignada debe pertenecer a la mascota seleccionada.');
+      if (responsable && responsable !== m.propietario_id && !d.colaboradores.some(c => c.mascota_id === m.id && c.usuario_id === responsable && c.permisos?.includes('agenda'))) fallo('La persona asignada debe tener permiso para marcar tareas como realizadas.');
       const nuevo: AgendaLocal = { titulo: requerido(e, 'titulo'), descripcion: texto(e['descripcion']), lugar: texto(e['lugar']), responsable_id: responsable, [campo]: f, id: a?.id ?? d.siguienteId++, mascota_id: m.id, tipo, estado: a?.estado ?? (tipo === 'citas' ? 'programada' : 'pendiente') };
       if (a) Object.assign(a, nuevo); else d.agenda.push(nuevo);
       this.auditar(d, u, m.id, tipo, nuevo.id, a ? 'actualizar' : 'crear', anterior, nuevo); return nuevo;

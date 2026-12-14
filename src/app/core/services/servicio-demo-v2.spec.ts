@@ -33,8 +33,8 @@ describe('Flujos locales de PetCare V2', () => {
     await expect(demo.enviar('PATCH', 'mascotas/1/colaboradores/2', { permisos: ['ficha'] })).rejects.toMatchObject({ status: 403 });
     await entrar();
     const hora = new Date(`${hoy}T12:00`).toISOString();
-    const tarea=await demo.enviar<{id:number}>('POST', 'mascotas/1/agenda/tareas', { titulo: 'Tarea demo', fecha_hora_programada: hora,responsable_id:2 });
     await demo.enviar('PATCH', 'mascotas/1/colaboradores/2', { permisos: ['agenda'] });
+    const tarea=await demo.enviar<{id:number}>('POST', 'mascotas/1/agenda/tareas', { titulo: 'Tarea demo', fecha_hora_programada: hora,responsable_id:2 });
     await entrar('cuidador');
     await expect(demo.enviar('PATCH', 'mascotas/1', { nombre: 'Luna revisada' })).rejects.toMatchObject({status:403});
     await expect(demo.enviar('POST','mascotas/1/agenda/tareas',{titulo:'No autorizada',fecha_hora_programada:hora})).rejects.toMatchObject({status:403});

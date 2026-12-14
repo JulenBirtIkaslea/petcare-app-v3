@@ -12,8 +12,8 @@ import { opcionesZonaHoraria } from '../../shared/models/zonas-horarias';
   <div class="pestanas">@for (opcion of opciones;track opcion.clave){<button class="boton" [disabled]="ocupado()" [attr.aria-pressed]="seccion()===opcion.clave" [class.primario]="seccion()===opcion.clave" (click)="seleccionar(opcion.clave)">{{ opcion.titulo | traducir }}</button>}</div>
   <section class="panel formulario"><h2>{{ titulo | traducir }}</h2>
     @if(seccion()==='eliminar'){
-      @if(app.espacio()==='refugio'){<p class="error">{{ 'Eliminar tu cuenta no borra el historial del refugio. Si gestionas un centro con animales o cuidadores, no podrás eliminarla.' | traducir }}</p>}
-      @else{<p class="error">{{ 'Primero elimina tus mascotas de tu cuenta. Las que tengan otros propietarios se conservarán.' | traducir }} {{ 'Las mascotas de tu papelera se borrarán definitivamente.' | traducir }}</p>}
+      @if(app.espacio()==='refugio'){<p class="error">{{ 'Si gestionas un refugio, primero registra la salida de todos sus animales. Al eliminar la cuenta se borrarán el refugio, su archivo y el acceso de sus cuidadores.' | traducir }}</p>}
+      @else{<p class="error">{{ 'Primero elimina tus mascotas de tu cuenta.' | traducir }} {{ 'Las mascotas de tu papelera se borrarán definitivamente.' | traducir }}</p>}
     }
     <app-formulario [campos]="campos" [valores]="valores" [ocupado]="ocupado()" [peligro]="seccion()==='eliminar'" [etiquetaGuardar]="seccion()==='eliminar'?'Confirmar eliminación':'Guardar'" (guardar)="guardar($event)" (cancelar)="seleccionar('perfil')" />
   </section>

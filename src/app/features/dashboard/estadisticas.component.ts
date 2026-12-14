@@ -68,7 +68,7 @@ export class EstadisticasComponent extends PaginaApi implements OnInit {
   readonly cuidados = computed(() => (this.datos()?.cuidados ?? []).filter(e => this.incluye(e)));
   readonly registros = computed(() => (this.datos()?.registros ?? []).filter(e => this.incluye(e)));
   readonly donut = computed(() => [
-    { etiqueta: this.idioma.traducir('Completados'), valores: [this.cuidados().filter(e => completados.includes(e.estado)).length + this.registros().filter(e => e.tipo === 'consulta').length] },
+    { etiqueta: this.idioma.traducir('Completados'), valores: [this.cuidados().filter(e => completados.includes(e.estado)).length] },
     { etiqueta: this.idioma.traducir('Pendientes'), valores: [this.cuidados().filter(e => pendientes.includes(e.estado)).length] },
   ]);
   readonly barras = computed(() => this.app.mascotas().filter(m => !this.mascotaId() || this.mascotaId() === m.id).map(m => ({

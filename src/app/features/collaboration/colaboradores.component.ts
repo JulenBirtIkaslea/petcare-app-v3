@@ -17,8 +17,7 @@ import { ActivatedRoute } from '@angular/router';
   <section class="panel bloque"><h2>{{ 'Introducir código' | traducir }}</h2><p>{{ 'Introduce el código que te ha dado el propietario para añadir la mascota a tu cuenta.' | traducir }}</p>
     <app-formulario [campos]="campoCodigo" [valores]="valoresCodigo" [ocupado]="ocupado()" etiquetaGuardar="Consultar invitación" (guardar)="consultar($event)" (cancelar)="cancelarInvitacion()" />
     @if(invitacion();as i){<div class="confirmacion"><h3>{{ i.nombre }}</h3><p>{{ 'Permiso' | traducir }}: {{ i.permiso | traducir }} · {{ 'Caduca' | traducir }}: {{ i.caduca_en | fechaLocalizada:'medium' }}</p>
-      @if(i.permiso==='propietario'){<p>{{ 'Tendrás los mismos permisos que los demás propietarios, incluido compartir y editar el historial.' | traducir }}</p>}
-       @else{<p>{{ resumen(i.permisos) }}</p>}
+      <p>{{ resumen(i.permisos) }}</p>
       <button class="boton primario" [disabled]="ocupado()" (click)="aceptar()">{{ 'Aceptar invitación' | traducir }}</button><button class="boton" [disabled]="ocupado()" (click)="cancelarInvitacion()">{{ 'Cancelar' | traducir }}</button>
     </div>}
   </section>
@@ -54,11 +53,10 @@ export class ColaboradoresComponent extends PaginaApi implements OnInit {
    valoresPermisos:DatosFormulario={};
   private codigoAceptado='';valoresCodigo:DatosFormulario={};valoresCompartir:DatosFormulario={permiso:'ayudante'};
   readonly campoCodigo:Campo[]=[{clave:'codigo',etiqueta:'Código para compartir',requerido:true,max:30}];
-   readonly camposPermisos:Campo[]=permisosMascota.map(p=>({clave:p.clave,etiqueta:p.etiqueta,tipo:'checkbox',visible:d=>d['permiso']==='ayudante'}));
-   readonly campoRol:Campo={clave:'permiso',etiqueta:'Rol',tipo:'select',requerido:true,opciones:['propietario','ayudante'].map(valor=>({valor,etiqueta:valor}))};
+   readonly camposPermisos:Campo[]=permisosMascota.map(p=>({clave:p.clave,etiqueta:p.etiqueta,tipo:'checkbox'}));
    readonly camposConfirmacion:Campo[]=[{clave:'contrasena_actual',etiqueta:'Contraseña actual',tipo:'password',requerido:true}];
-   readonly camposCompartir:Campo[]=[this.campoRol,...this.camposPermisos,...this.camposConfirmacion];
-   get camposEdicion():Campo[]{return [this.campoRol,...this.camposPermisos,{...this.camposConfirmacion[0],visible:d=>d['permiso']!==this.editando()?.permiso}];}
+   readonly camposCompartir:Campo[]=[...this.camposPermisos,...this.camposConfirmacion];
+   get camposEdicion():Campo[]{return this.camposPermisos;}
   ngOnInit(){const id=Number(this.ruta.snapshot.queryParamMap.get('mascota'));if(this.app.mascotas().some(m=>m.id===id))this.app.mascotaSeleccionada.set(id);void this.ejecutar(()=>this.cargar());}
   async cargar(){const m=this.app.mascota();this.personas.set([]);this.codigos.set([]);if(!m||!this.app.conectado())return;
     const [p,c]=await Promise.all([this.api.get<{propietario:Colaborador;colaboradores:Colaborador[]}>(`mascotas/${m.id}/colaboradores`),m.permiso==='propietario'?this.api.get<Codigo[]>(`mascotas/${m.id}/codigos`):Promise.resolve([])]);
@@ -69,9 +67,9 @@ export class ColaboradoresComponent extends PaginaApi implements OnInit {
   cancelarInvitacion(){this.invitacion.set(null);this.codigoAceptado='';this.valoresCodigo={};}
    consultar(d:DatosFormulario){this.invitacion.set(null);this.codigoAceptado='';void this.ejecutar(async()=>{const i=await this.api.enviar<{nombre:string;permiso:Permiso;permisos?:PermisoMascota[];caduca_en:string}>('POST','compartir/consultar',d);this.codigoAceptado=String(d['codigo']);this.invitacion.set(i);});}
   aceptar(){void this.ejecutar(async()=>{const r=await this.api.enviar<{mascota_id:number}>('POST','compartir/aceptar',{codigo:this.codigoAceptado});await this.app.recargarMascotas();this.app.mascotaSeleccionada.set(r.mascota_id);this.cancelarInvitacion();this.limpiarCompartir();await this.cargar();},'Mascota compartida añadida.');}
-   generar(d:DatosFormulario){this.codigoGenerado.set('');const permiso=d['permiso']==='propietario'?'propietario':'ayudante';const permisos=permiso==='ayudante'?this.seleccionados(d):[];void this.ejecutar(async()=>{try{const r=await this.api.enviar<{codigo:string}>('POST',`mascotas/${this.app.mascotaSeleccionada()}/codigos`,{permiso,permisos,contrasena_actual:d['contrasena_actual']});this.codigoGenerado.set(r.codigo);await this.cargar();}finally{this.valoresCompartir={permiso,...Object.fromEntries(permisos.map(p=>[p,true]))};}});}
+   generar(d:DatosFormulario){this.codigoGenerado.set('');const permiso='ayudante';const permisos=this.seleccionados(d);void this.ejecutar(async()=>{try{const r=await this.api.enviar<{codigo:string}>('POST',`mascotas/${this.app.mascotaSeleccionada()}/codigos`,{permiso,permisos,contrasena_actual:d['contrasena_actual']});this.codigoGenerado.set(r.codigo);await this.cargar();}finally{this.valoresCompartir={permiso,...Object.fromEntries(permisos.map(p=>[p,true]))};}});}
    editarPermisos(c:Colaborador){this.revocando.set(null);this.valoresPermisos={permiso:c.permiso,...Object.fromEntries((c.permisos??[]).map(p=>[p,true]))};this.editando.set(c);}
-   guardarPermisos(d:DatosFormulario){const c=this.editando();if(!c)return;void this.ejecutar(async()=>{await this.api.enviar('PATCH',`mascotas/${this.app.mascotaSeleccionada()}/colaboradores/${c.usuario_id}`,{permiso:d['permiso'],permisos:this.seleccionados(d),contrasena_actual:d['contrasena_actual']});this.editando.set(null);await this.app.recargarMascotas();await this.cargar();},'Permisos actualizados.');}
+   guardarPermisos(d:DatosFormulario){const c=this.editando();if(!c)return;void this.ejecutar(async()=>{await this.api.enviar('PATCH',`mascotas/${this.app.mascotaSeleccionada()}/colaboradores/${c.usuario_id}`,{permiso:'ayudante',permisos:this.seleccionados(d)});this.editando.set(null);await this.app.recargarMascotas();await this.cargar();},'Permisos actualizados.');}
    private seleccionados(d:DatosFormulario){return permisosMascota.filter(p=>d[p.clave]===true).map(p=>p.clave);}
    resumen(permisos:PermisoMascota[]=[]){return permisosMascota.filter(p=>permisos.includes(p.clave)).map(p=>this.idioma.traducir(p.etiqueta)).join(' · ')||this.idioma.traducir('Solo lectura');}
   cancelarCodigo(id:number){void this.ejecutar(async()=>{await this.api.enviar('DELETE',`mascotas/${this.app.mascotaSeleccionada()}/codigos/${id}`);this.codigoGenerado.set('');await this.cargar();},'Código cancelado.');}

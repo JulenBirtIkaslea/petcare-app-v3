@@ -23,15 +23,15 @@ describe('Propuesta funcional en la demo V2',()=>{
     await expect(api.enviar('POST','mascotas',{...d,especie_id:1})).rejects.toMatchObject({status:422});
   });
 
-  it('permite editar otro rol con contraseña, dejando siempre una persona propietaria',async()=>{
+  it('mantiene un único propietario: nadie lo degrada ni asciende a otro',async()=>{
     await entrar();
-    const {codigo}=await api.enviar<{codigo:string}>('POST','mascotas/1/codigos',{permiso:'propietario',contrasena_actual:clave});
+    const {codigo}=await api.enviar<{codigo:string}>('POST','mascotas/1/codigos',{permisos:['historial'],contrasena_actual:clave});
     await entrar('cuidador');
-    await api.enviar('POST','compartir/aceptar',{codigo});
-    await expect(api.enviar('PATCH','mascotas/1/colaboradores/1',{permiso:'ayudante'})).rejects.toMatchObject({status:422});
-    await api.enviar('PATCH','mascotas/1/colaboradores/1',{permiso:'ayudante',contrasena_actual:clave});
-    expect(await api.get('mascotas/1')).toMatchObject({propietario_id:2,numero_propietarios:1});
-    await expect(api.enviar('DELETE','mascotas/1/colaboradores/2',{contrasena_actual:clave})).rejects.toMatchObject({status:403});
+    await api.enviar('POST','compartir/aceptar',{codigo}).catch(()=>undefined);
+    await expect(api.enviar('PATCH','mascotas/1/colaboradores/1',{permiso:'ayudante',contrasena_actual:clave})).rejects.toMatchObject({status:403});
+    await entrar();
+    await expect(api.enviar('PATCH','mascotas/1/colaboradores/2',{permiso:'propietario',contrasena_actual:clave})).rejects.toMatchObject({status:422});
+    expect(await api.get('mascotas/1')).toMatchObject({propietario_id:1,numero_propietarios:1});
   });
 
   it('repone stock y corrige tomas sin doble descuento',async()=>{

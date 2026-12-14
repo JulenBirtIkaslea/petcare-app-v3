@@ -253,8 +253,9 @@ export class RefugioComponent extends PaginaApi implements OnInit {
     const activo = presenteEn(animal);
     this.preparar('movimiento', activo ? 'Registrar salida' : 'Registrar reingreso', `refugio/animales/${animal.mascota.id}/movimientos`, [
       campoFecha, { clave: 'procedencia_destino', etiqueta: activo ? 'Destino' : 'Procedencia', requerido: true, max: 200 },
-      campoMotivo, ...(activo ? [{clave:'adopcion',etiqueta:'Salida por adopción',tipo:'checkbox'} as Campo] : [campoEstado]),
-    ], { fecha: this.hoy, tipo: activo ? 'salida' : 'entrada', estado: 'ingreso' });
+      campoMotivo, ...(activo ? [{clave:'adopcion',etiqueta:'Salida por adopción',tipo:'checkbox'} as Campo,
+        {clave:'cerrar_cuidados',etiqueta:'Finalizar sus tratamientos y cancelar sus citas pendientes',tipo:'checkbox',ayuda:'El documento de salida conserva los tratamientos que tenía en curso.'} as Campo] : [campoEstado]),
+    ], { fecha: this.hoy, tipo: activo ? 'salida' : 'entrada', estado: 'ingreso', cerrar_cuidados: activo });
   }
   cambiarEstado(animal: AnimalRefugio) {
     this.preparar('estado', 'Cambiar estado de cuidado', `refugio/animales/${animal.mascota.id}/estado`, [campoEstado], { estado: animal.estado }, 'PATCH');

@@ -41,8 +41,8 @@ input[type=checkbox] { width: auto; accent-color: var(--verde); }
 .codigo-panel { border: 1px dashed #9ab69b; padding: 10px 20px 20px; border-radius: 10px; margin-bottom: 20px; }
 .selector-compacto { max-width: 130px; }
 .enlaces-modulo { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 30px; }
-.retrato { background: #e9efdf; }
-.retrato img { width: 100%; height: 100%; object-fit: cover; }
+.retrato { background: #e9efdf; overflow: hidden; }
+.retrato img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .avatar-mascota { overflow: hidden; }
 .avatar-mascota img { width: 100%; height: 100%; object-fit: cover; }
 .cargar-foto { cursor: pointer; position: relative; }
@@ -1095,6 +1095,8 @@ textarea:focus-visible, summary:focus-visible, main:focus-visible { outline: 3px
 .formulario-datos .campo { min-width: 0; }
 .formulario-datos .campo label { font-size: 13px; font-weight: 600; }
 .formulario-datos .campo small { font-size: 12px; }
+.campo-archivo { display: grid; gap: 6px; }
+.error-campo { color: #b42318; }
 .formulario-datos select:disabled, .formulario-datos textarea:disabled { background: #f5f7f4; opacity: .7; }
 .formulario-datos input:user-invalid, .formulario-datos textarea:user-invalid { border-color: #a54632; }
 .actividad strong { font-size: 14px; overflow-wrap: anywhere; }

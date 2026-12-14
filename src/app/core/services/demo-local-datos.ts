@@ -87,7 +87,7 @@ export function prepararRefugio(d: Omit<DatosDemo, 'refugio'> & { refugio?: Dato
   }
   const refugio: DatosDemo['refugio'] = { animales, cuidadores: [{ usuario_id: 2, todos: false, animal_ids: [animales[0].mascota.id, animales[1].mascota.id], permisos: ['consultas', 'dosis'] }] };
   for (const [i, { mascota }] of animales.slice(0, 8).entries()) {
-    d.historial.push({ id: d.siguienteId++, mascota_id: mascota.id, clase: 'consultas', titulo: 'Revisión de acogida', fecha: dia(-14 + i), fecha_consulta: dia(-14 + i), motivo: 'Revisión de acogida', diagnostico: 'Seguimiento ficticio.', creado_por_id: 1, autor: 'Usuario de prueba', puede_editar: true });
+    d.historial.push({ id: d.siguienteId++, mascota_id: mascota.id, clase: 'consultas', titulo: 'Revisión de acogida', fecha: dia(-14 + i), fecha_consulta: dia(-14 + i), motivo: 'Revisión de acogida', observaciones: 'Seguimiento ficticio.', creado_por_id: 1, autor: 'Usuario de prueba', puede_editar: true });
     if (i > 3) continue;
     const version = { id: d.siguienteId++, numero_version: 1, indicaciones: 'Cuidado ficticio de ejemplo.', cantidad: null, unidad: null, fecha_inicio: dia(-5), fecha_fin: dia(9), tipo_frecuencia: 'diaria', horarios: ['10:00'], dias_semana: null, intervalo_horas: null, ancla_en: null, hora_inicio: null, zona_horaria: mascota.zona_horaria, vigor_desde_en: `${dia(-5)}T00:00:00.000Z`, vigor_hasta_en: null, prescriptor: null, observaciones: null, motivo_cambio: null };
     d.tratamientos.push({ id: d.siguienteId++, mascota_id: mascota.id, nombre: 'Cuidado diario de ejemplo', tipo: 'cuidado', estado: 'en_curso', creado_por_id: 1, version_actual: version, versiones: [version] });
@@ -143,7 +143,7 @@ export function crearDatosDemo(): DatosDemo {
     mascotas: [luna, milo], colaboradores: [], codigos: [], auditoria: [],
     resoluciones: [{ id: 11, tratamiento_id: 9, version_tratamiento_id: 10, fecha_hora_programada: dosisAyer, registrado_por_id: 1, estado: 'administrada', fecha_hora_real: dosisAyer, cantidad_real: null, unidad_real: null, realizado_por_nombre: null, realizado_por_usuario_id: 1, observaciones: 'Dato ficticio', motivo_omision: null }],
     historial: [
-      { id: 3, mascota_id: 1, clase: 'consultas', titulo: 'Revisión anual de ejemplo', fecha: dia(-14), fecha_consulta: dia(-14), motivo: 'Revisión anual de ejemplo', diagnostico: 'Registro ficticio para explorar la ficha.', creado_por_id: 1, autor: 'Usuario de prueba', puede_editar: true },
+      { id: 3, mascota_id: 1, clase: 'consultas', titulo: 'Revisión anual de ejemplo', fecha: dia(-14), fecha_consulta: dia(-14), motivo: 'Revisión anual de ejemplo', observaciones: 'Registro ficticio para explorar la ficha.', creado_por_id: 1, autor: 'Usuario de prueba', puede_editar: true },
       { id: 4, mascota_id: 1, clase: 'vacunas', titulo: 'Vacuna de ejemplo', nombre: 'Vacuna de ejemplo', fecha: dia(-180), fecha_administracion: dia(-180), proxima_dosis_fecha: dia(5), creado_por_id: 1, autor: 'Usuario de prueba', puede_editar: true },
       { id: 5, mascota_id: 2, clase: 'alergias', titulo: 'Sensibilidad de ejemplo', alergeno: 'Sensibilidad de ejemplo', gravedad: 'leve', fecha: dia(-30), fecha_deteccion: dia(-30), observaciones: 'Registro ficticio.', creado_por_id: 1, autor: 'Usuario de prueba', puede_editar: true },
     ], tratamientos: [{ id: 9, mascota_id: 1, nombre: 'Cepillado de Luna', tipo: 'cuidado', estado: 'en_curso', creado_por_id: 1, version_actual: version, versiones: [version] }],
