@@ -706,9 +706,14 @@ export class ServicioDemoLocal {
     if (p[3] !== 'alergias' && !f) fallo('La fecha es obligatoria.'); if (f && f > fechaZona(new Date(), m.zona_horaria)) fallo('Un registro realizado no puede tener fecha futura.');
     const proxima = e['proxima_dosis_fecha'] || e['proxima_aplicacion_fecha']; if (proxima && fecha(proxima) <= (f ?? '')) fallo('La próxima administración debe ser posterior.');
     if (p[5] === 'siguiente') { if (!['vacunas', 'desparasitaciones'].includes(p[3]) || previo!.prevision_atendida_en) fallo('Esta previsión ya está atendida o no admite administraciones.'); previo!.prevision_atendida_en = ahora(); }
-    const r: RegistroSanitario = { ...e, id: metodo === 'PATCH' ? previo!.id : d.siguienteId++, mascota_id: m.id, clase: p[3], titulo, fecha: f, creado_por_id: previo?.creado_por_id ?? u.id, autor: previo?.autor ?? u.nombre, puede_editar: true, prevision_atendida_en: metodo === 'PATCH' ? previo?.prevision_atendida_en : null };
+    const r: RegistroSanitario = { ...e, id: metodo === 'PATCH' ? previo!.id : d.siguienteId++, mascota_id: m.id, clase: p[3], titulo, fecha: f, creado_por_id: metodo === 'PATCH' ? previo!.creado_por_id : u.id, autor: metodo === 'PATCH' ? previo!.autor : u.nombre, puede_editar: true, prevision_atendida_en: metodo === 'PATCH' ? previo?.prevision_atendida_en : null };
     delete r['contrasena_actual']; delete r['motivo_correccion']; delete r['eliminado_en'];
     if (metodo === 'PATCH') Object.assign(previo!, r); else d.historial.push(r);
+    if (metodo === 'POST' && f && ['vacunas', 'desparasitaciones'].includes(p[3])) {
+      // Una nueva administración del mismo producto atiende la previsión anterior, aunque se haya añadido a mano.
+      const mismo = (x: RegistroSanitario) => x.titulo.trim().toLowerCase() === titulo.trim().toLowerCase();
+      for (const x of d.historial) if (x !== r && x.mascota_id === m.id && x.clase === p[3] && !x['eliminado_en'] && !x.prevision_atendida_en && mismo(x) && (x.fecha ?? '') <= f) x.prevision_atendida_en = ahora();
+    }
     if (p[3] === 'pesos') {
       const ultimo = d.historial.filter(x => x.mascota_id === m.id && x.clase === 'pesos' && !x['eliminado_en']).sort((a, b) => (b.fecha ?? '').localeCompare(a.fecha ?? '') || b.id - a.id)[0];
       if (ultimo === r) m.peso_actual_kg = String(r['peso_kg']);

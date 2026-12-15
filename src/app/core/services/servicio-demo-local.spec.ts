@@ -24,6 +24,19 @@ describe('Demostración local persistente', () => {
     const clases = (await demo.get<{clase:string}[]>('mascotas/1/historial')).map(r => r.clase);
     expect(clases).toEqual(expect.arrayContaining(['pesos','otros','archivos']));
   });
+  it('la siguiente administración es de quien la registra y una vacuna manual cierra la previsión anterior', async () => {
+    await entrar(demo);
+    const dia = (n: number) => new Date(Date.now() + n * 86400000).toLocaleDateString('sv-SE');
+    const v1 = await demo.enviar<{id:number}>('POST','mascotas/1/historial/vacunas',{nombre:'Rabia',fecha_administracion:dia(-400),proxima_dosis_fecha:dia(-35)});
+    const v2 = await demo.enviar<{id:number}>('POST','mascotas/1/historial/vacunas',{nombre:'Rabia',fecha_administracion:dia(-30),proxima_dosis_fecha:dia(300)});
+    const leer = async (id: number) => (await demo.get<{id:number;clase:string;prevision_atendida_en:string|null;autor:string}[]>('mascotas/1/historial')).find(r => r.id === id && r.clase === 'vacunas')!;
+    expect((await leer(v1.id)).prevision_atendida_en).toBeTruthy();
+    const {codigo} = await demo.enviar<{codigo:string}>('POST','mascotas/1/codigos',{permisos:['historial'],contrasena_actual:'Birtlh123.'});
+    await registrar();
+    await demo.enviar('POST','compartir/aceptar',{codigo});
+    const v3 = await demo.enviar<{id:number}>('POST',`mascotas/1/historial/vacunas/${v2.id}/siguiente`,{nombre:'Rabia',fecha_administracion:dia(0)});
+    expect((await leer(v3.id)).autor).toBe('Otra persona');
+  });
   it('registra sin acceso a mascotas ajenas y permite volver a iniciar sesión', async () => {
     await registrar();
     expect(await demo.get('mascotas')).toEqual([]);
